@@ -3,6 +3,12 @@
 클로드 앱(코드 탭)의 세션들을 RPG 마을 주민으로 보여 주고, 주민을 눌러 일을 시키는 앱입니다.
 코덱스·제미나이 주민도 함께 살 수 있습니다.
 
+## 사용법 영상
+
+설치부터 주민에게 일 시키기까지 영상으로 보여 드려요. 아래 그림을 누르면 유튜브로 열립니다.
+
+[![에이전트빌리지 사용법 영상](https://img.youtube.com/vi/o2R1D0aa3VM/maxresdefault.jpg)](https://youtu.be/o2R1D0aa3VM)
+
 ## 내려받기 (둘 중 하나)
 
 - **기본판** (도트 주민, 가벼움 12MB): [agent-village.zip](https://github.com/kangCCCC/agent-village/releases/download/v1.0/agent-village.zip)
