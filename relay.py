@@ -137,8 +137,50 @@ def _req(method, path, body=None, headers=None, raw=False, timeout=30):
             msg = str(e)
         raise RuntimeError(f"우편함 서버: {msg} ({e.code})")
     except urllib.error.URLError as e:
-        raise RuntimeError(f"우편함 서버에 닿지 않습니다: {e.reason}")
+        # python.org 파이썬(맥 /usr/local/bin/python3)은 「Install Certificates」를 안 돌리면 HTTPS 인증서 확인에 실패한다.
+        # 처음 깐 사람이 일촌 코드를 못 받던 원인(11-29) → 운영체제 인증서를 쓰는 curl 로 한 번 더 보낸다
+        if "CERTIFICATE" in str(e.reason).upper() or "SSL" in str(e.reason).upper():
+            b = _curl(method, url() + path, data, h, timeout)
+        else:
+            raise RuntimeError(f"우편함 서버에 닿지 않습니다: {e.reason}")
     return b if raw else json.loads(b or b"{}")
+
+
+def _curl(method, full_url, data, headers, timeout):
+    """운영체제 curl 로 보낸다. 비밀 머리말은 명령줄에 안 보이게 설정 파일(표준입력)로 넘긴다."""
+    import shutil, subprocess, tempfile
+    exe = shutil.which("curl")
+    if not exe:
+        raise RuntimeError("우편함 서버에 닿지 않습니다: 인증서 확인 실패 (curl 도 없음)")
+    q = lambda v: '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    cfg = [f"url = {q(full_url)}", f"request = {q(method)}", "silent", "show-error", f"max-time = {int(timeout)}",
+           'write-out = "\\n%{http_code}"']
+    cfg += [f"header = {q(k + ': ' + v)}" for k, v in headers.items()]
+    body = None
+    try:
+        if data is not None:
+            fd, body = tempfile.mkstemp(prefix="vlg-")
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            cfg.append(f"data-binary = {q('@' + body)}")
+        p = subprocess.run([exe, "-K", "-"], input=("\n".join(cfg) + "\n").encode(), capture_output=True, timeout=timeout + 10)
+    finally:
+        if body:
+            try:
+                os.remove(body)
+            except OSError:
+                pass
+    if p.returncode != 0:
+        raise RuntimeError("우편함 서버에 닿지 않습니다: " + (p.stderr.decode(errors="replace").strip()[:200] or f"curl {p.returncode}"))
+    out, _, code = p.stdout.rpartition(b"\n")
+    code = int(code or 0)
+    if code >= 400:
+        try:
+            msg = json.loads(out or b"{}").get("error") or code
+        except ValueError:
+            msg = code
+        raise RuntimeError(f"우편함 서버: {msg} ({code})")
+    return out
 
 
 # ---------------------------------------------------------------- 내 일촌 코드

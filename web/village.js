@@ -2405,7 +2405,7 @@ function askDistributor(){
   box.innerHTML=`<div class="mh" style="height:auto;width:min(520px,94vw)"><div class="mh-top"><b>🎉 에이전트빌리지에 오신 걸 환영해요</b></div>
     <div class="mh-main" style="padding:16px 18px"><div style="font-size:15px;line-height:1.7">이 마을을 만든 <b style="color:#f07c00">${esc(d.name||d.github)}</b>님과 <b>일촌</b>을 맺을까요?</div>
     <div class="mh-note" style="margin:6px 0 12px">일촌이 되면 서로의 마을 이름·한마디·주민 캐릭터를 구경하고 방명록에 인사를 남길 수 있어요. 세션 이름·대화·작업물·파일은 보이지 않고, 상대가 내 주민에게 일을 시킬 수도 없어요.</div>
-    ${retry?`<div class="mh-note" style="margin:0 0 8px">마을 우편함에 잠깐 닿지 못했어요. 「💌 일촌 맺기」를 누르면 다시 시도해요.</div>`:''}
+    ${retry?`<div class="mh-note" style="margin:0 0 8px">마을 우편함에 잠깐 닿지 못했어요. 「💌 일촌 맺기」를 누르면 다시 시도해요.${IC.relayError?`<br><span style="font-size:11px;opacity:.7">까닭: ${esc(IC.relayError)}</span>`:''}</div>`:''}
     ${ready?`<div class="mh-form" style="max-width:none">
       <label>${esc(d.name||d.github)}님을 부를 일촌명</label><input id="dCall" maxlength="20" value="마을 만든 이">
       <label>나를 불러 줄 일촌명</label><input id="dCalled" maxlength="20" placeholder="예: 영상 보고 온 이웃">
