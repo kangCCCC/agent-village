@@ -38,6 +38,7 @@ python3 - "$DATA/settings.json" <<'PYEOF'
 import json,sys
 p=sys.argv[1];c=json.load(open(p))
 c.setdefault("distributor",{"github": "kangCCCC", "code": "VLG-UTXDN6", "name": "강C"})
+c["relayUrl"]=c.get("relayUrl") or "https://agent-village-relay.agentvillage.workers.dev"
 json.dump(c,open(p,"w"),ensure_ascii=False)
 PYEOF
 

@@ -27,9 +27,20 @@ CODE_RE = re.compile(r"^VLG-[A-Z2-9]{6}$")
 LOCK = threading.RLock()
 
 
+def _dist_default_url():
+    """설정에 relayUrl 이 없으면 배포본에 같이 온 dist-defaults.json 을 본다.
+    (이미 깔린 마을에 새 판을 덮어 깔면 설정에 주소가 안 들어가 일촌 코드를 못 만들던 문제, 11-29)"""
+    try:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dist-defaults.json")
+        u = str(json.load(open(p, encoding="utf-8")).get("relayUrl") or "")
+        return u if u.startswith("https://") else ""
+    except Exception:
+        return ""
+
+
 def url():
-    """우편함 서버 주소. 시험: VILLAGE_RELAY, 평소: 설정 relayUrl."""
-    return (os.environ.get("VILLAGE_RELAY") or (SETTING("relayUrl", "") if SETTING else "") or "").rstrip("/")
+    """우편함 서버 주소. 시험: VILLAGE_RELAY, 평소: 설정 relayUrl, 없으면 배포본 기본값."""
+    return (os.environ.get("VILLAGE_RELAY") or (SETTING("relayUrl", "") if SETTING else "") or _dist_default_url() or "").rstrip("/")
 
 
 def enabled():

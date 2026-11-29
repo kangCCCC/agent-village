@@ -558,18 +558,27 @@ def poll_outgoing():
         save_conf(c)
 
 
-def answer_distributor(yes, call_them="", called_by_them="", message=""):
+def _dist_asked():
     c = conf()
     c["distAsked"] = True
     save_conf(c)
+
+
+def answer_distributor(yes, call_them="", called_by_them="", message=""):
     if not yes:
+        _dist_asked()
         return {"ok": True}
+    # 신청이 실패하면(우편함 일시 오류 등) 다음에 다시 물을 수 있게, 성공한 뒤에만 '물어봤음'을 적는다 (11-29)
     d = SETTING("distributor", None) or {}
+    msg = message or "영상 보고 왔어요! 일촌 맺어요 🙌"
     if rl.CODE_RE.match(str(d.get("code") or "")) and rl.enabled():
-        return request(d["code"], call_them or d.get("name") or d["code"], called_by_them, message or "영상 보고 왔어요! 일촌 맺어요 🙌")
-    if not _login_ok(d.get("github")):
+        r = request(d["code"], call_them or d.get("name") or d["code"], called_by_them, msg)
+    elif _login_ok(d.get("github")):
+        r = request(d["github"], call_them or d.get("name") or d["github"], called_by_them, msg)
+    else:
         raise ValueError("배포자 정보가 없습니다")
-    return request(d["github"], call_them or d.get("name") or d["github"], called_by_them, message or "영상 보고 왔어요! 일촌 맺어요 🙌")
+    _dist_asked()
+    return r
 
 
 def leave(repo):

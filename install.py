@@ -52,9 +52,12 @@ def main():
                 cfg[k] = defaults[k]
         json.dump(cfg, open(sp, "w", encoding="utf-8"), ensure_ascii=False)
         say("  설정 만듦")
-    elif defaults.get("distributor"):
+    elif defaults.get("distributor") or defaults.get("relayUrl"):
+        # 이미 깔린 마을: 배포자와 일촌 우편함 주소가 없으면 채운다 (주소가 빠지면 일촌 코드를 못 만든다)
         cfg = json.load(open(sp, encoding="utf-8"))
-        cfg.setdefault("distributor", defaults["distributor"])
+        for k in ("distributor", "relayUrl"):
+            if defaults.get(k) and not cfg.get(k):
+                cfg[k] = defaults[k]
         json.dump(cfg, open(sp, "w", encoding="utf-8"), ensure_ascii=False)
 
     say("③ 마을 전용 파이썬 (.venv: pillow·numpy·scipy) — 몇 분 걸릴 수 있어요")
