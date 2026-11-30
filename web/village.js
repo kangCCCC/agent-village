@@ -1204,15 +1204,24 @@ window.openMailbox=openMailbox;window.closeMailbox=closeMailbox;
 function fmtTime(f){const m=/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)/.exec(f||'');return m?`${+m[2]}/${+m[3]} ${m[4]}:${m[5]}`:''}
 function renderMailbox(){
   const box=document.getElementById('mailbox');
-  const tabs=[['to-claude','📥 피클이 보낸 편지'],['to-pickle','📤 피클에게 보낸 편지'],['archive','🗂 보관']];
-  const list=mailbox.letters.filter(L=>L.box===mbTab);
+  const tabs=[['to-claude','📥 피클이 보낸 편지'],['to-pickle','📤 피클에게 보낸 편지'],['archive','🗂 보관']].concat(NB.enabled?[['neighbor','🏘 이웃 마을 편지']]:[]);
+  const list=mbTab==='neighbor'?[]:mailbox.letters.filter(L=>L.box===mbTab);
+  // 🏘 이웃 마을에서 온 편지·부탁도 우체통에서 보이게 (11-30: 이웃 마을 편지가 이웃 창에만 있어 「우체통에 없다」)
+  const nbItems=(NB.inbox||[]).filter(it=>it.kind==='letter'||it.kind==='request');
+  const nbNew=nbItems.filter(it=>it.state==='new').length;
+  const nbHtml=()=>nbItems.map(it=>{const fr=it.from||{};const files=(it.files||[]).map(n=>`<a href="/api/neighbor/file?id=${encodeURIComponent(it.id)}&name=${encodeURIComponent(n)}" target="_blank">📎 ${esc(n)}</a>`).join(' ');
+      const st={new:'새 편지',read:'읽음',delivered:'주민에게 전함',dismissed:'안 전함',done:'받아 둠'}[it.state]||'';
+      return `<div class="letter"><div class="lh"><b>${it.kind==='request'?'🙏 ':'✉️ '}${esc(it.subject||'(제목 없음)')}</b><span>${it.at?new Date(it.at*1000).toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):''}</span></div>
+        <div class="lw">🏘 ${esc(fr.name||fr.owner||'이웃 빌리지')}${fr.sessionTitle?' · '+esc(fr.sessionTitle):''} → ${esc(it.toSession?((agents.find(a=>a.id===it.toSession)||{}).title||'주민'):'사장님')} · <span style="${it.state==='new'?'color:var(--alert);font-weight:bold':'opacity:.7'}">${st}</span></div>
+        <div class="lb">${esc(it.text||'')}</div>${files?`<div class="lw" style="margin-top:4px">${files}</div>`:''}
+        <div class="la"><select data-nbfwd="${esc(it.id)}"><option value="">주민에게 전해 주기…</option>${sessOpts}</select>${it.state==='new'?`<button data-nbread="${esc(it.id)}">✔ 읽음</button>`:''}<button data-nbopen="1">🏘 이웃 창에서 보기</button></div></div>`}).join('')||'<div style="opacity:.6;padding:14px">이웃 마을에서 온 편지가 없어요</div>';
   const sessOpts=agents.map(a=>`<option value="${a.id}">${esc(short(a.title,30))}</option>`).join('');
   const keepCompose=box.querySelector('#mbBody');const draft=keepCompose?{s:box.querySelector('#mbSubj').value,b:keepCompose.value}:{s:'',b:''};
   const sc=(box.querySelector('.mblist')||{}).scrollTop||0;
   box.innerHTML=`<div class="mbbox"><header><h3>📮 피클 우체통</h3><button class="close" data-act="closeMailbox">×</button>
     <div class="mbsub">사장님 AI 비서 피클과 주고받는 편지함입니다. 피클은 몇 분마다 확인합니다.${mailbox.error?` <span style="color:var(--alert)">· 우편함 오류: ${esc(mailbox.error)}</span>`:''}</div></header>
-    <div class="mbtabs">${tabs.map(([k,t])=>`<button data-tab="${k}" class="${k===mbTab?'on':''}">${t}${k==='to-claude'&&mailbox.unread?` <b>${mailbox.unread}</b>`:''}</button>`).join('')}</div>
-    <div class="mblist">${list.map(L=>{
+    <div class="mbtabs">${tabs.map(([k,t])=>`<button data-tab="${k}" class="${k===mbTab?'on':''}">${t}${k==='to-claude'&&mailbox.unread?` <b>${mailbox.unread}</b>`:''}${k==='neighbor'&&nbNew?` <b>${nbNew}</b>`:''}</button>`).join('')}</div>
+    <div class="mblist">${mbTab==='neighbor'?nbHtml():list.map(L=>{
       const fw=L.forward;
       const who=L.box==='to-pickle'?`→ 피클 · 보낸 이: ${esc(L.from_name||'클로드')}`:L.box==='to-claude'?`피클 → ${esc(L.to_session||'사장님(마을)')}`:`${esc(L.from_name||L.from||'')} ${L.to?'→ '+esc(L.to):''}`;
       return `<div class="letter"><div class="lh"><b>${esc(L.subject||'(제목 없음)')}</b><span>${fmtTime(L.file)}</span></div>
@@ -1220,12 +1229,16 @@ function renderMailbox(){
         <div class="lb">${esc(L.body)}</div>
         ${L.box==='to-claude'?`<div class="la"><button data-reply="${esc(L.path)}" data-subj="${esc(L.subject||'')}">↩ 답장</button>
           <select data-fwd="${esc(L.path)}"><option value="">세션에게 전해 주기…</option>${sessOpts}</select>
-          <button data-ack="${esc(L.path)}">✔ 읽음(보관)</button></div>`:''}</div>`}).join('')||'<div style="opacity:.6;padding:14px">편지가 없어요</div>'}</div>
+          <button data-ack="${esc(L.path)}">✔ 읽음(보관)</button></div>`:''}</div>`}).join('')||(mbTab==='neighbor'?'':'<div style="opacity:.6;padding:14px">편지가 없어요</div>')}</div>
     <div class="mbcompose"><div class="mbto">✉ 피클에게 ${mbReply?`<small>(답장: ${esc(mbReply.split('/').pop())}) <a href="#" id="mbNoReply">취소</a></small>`:''}</div>
       <input id="mbSubj" placeholder="제목" value="${esc(draft.s)}"><textarea id="mbBody" placeholder="피클에게 할 말 (⌘+엔터로 보내기)">${esc(draft.b)}</textarea>
       <div class="cbtn"><span class="mbnote" style="flex:1;font-size:12px;opacity:.7;align-self:center">비밀번호·카드번호·고객 개인정보는 쓰지 마세요 (깃 저장소에 그대로 남습니다)</span><button id="mbSend">보내기</button></div></div></div>`;
   box.querySelector('.mblist').scrollTop=sc;
   box.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{mbTab=b.dataset.tab;renderMailbox()});
+  box.querySelectorAll('[data-nbread]').forEach(b=>b.onclick=async()=>{b.disabled=true;await mbPost('/api/neighbor/act',{id:b.dataset.nbread,act:'read'});NB=await (await fetch('/api/neighbor')).json();renderMailbox()});
+  box.querySelectorAll('[data-nbopen]').forEach(b=>b.onclick=()=>{closeMailbox();openNeighbor()});
+  box.querySelectorAll('[data-nbfwd]').forEach(sel=>sel.onchange=async()=>{if(!sel.value)return;sel.disabled=true;
+    const r=await mbPost('/api/neighbor/act',{id:sel.dataset.nbfwd,act:'deliver',to:sel.value,pick:true});toast(r.ok?'➡️ 그 주민에게 전했어요':'못 전했어요: '+(r.error||''));NB=await (await fetch('/api/neighbor')).json();renderMailbox()});
   box.querySelectorAll('[data-reply]').forEach(b=>b.onclick=()=>{mbReply=b.dataset.reply;renderMailbox();const sj=document.getElementById('mbSubj');if(!sj.value)sj.value='Re: '+b.dataset.subj;document.getElementById('mbBody').focus()});
   const nr=box.querySelector('#mbNoReply');if(nr)nr.onclick=e=>{e.preventDefault();mbReply='';renderMailbox()};
   box.querySelectorAll('[data-ack]').forEach(b=>b.onclick=async()=>{b.disabled=true;await mbPost('/api/mailbox/ack',{path:b.dataset.ack});pollMailboxNow()});
@@ -2009,7 +2022,7 @@ window.recState=function(st,msg){
 let NB={enabled:false,inbox:[],peers:[],unread:0,share:[]};
 async function pollNeighbor(){
   try{NB=await (await fetch('/api/neighbor')).json();const b=document.getElementById('nbN');if(b)b.textContent=NB.unread?NB.unread:'';
-    if(nbOpen)renderNeighbor()}catch(e){}
+    if(nbOpen)renderNeighbor();if(mbOpen&&mbTab==='neighbor')renderMailbox()}catch(e){}
   setTimeout(pollNeighbor,NB.enabled?20000:60000);
 }
 setTimeout(pollNeighbor,3000);

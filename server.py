@@ -1725,7 +1725,11 @@ class Handler(SimpleHTTPRequestHandler):
                     a = next((x for x in collect() if x["id"] == to), None)
                     if not L or not a:
                         return send_json(self, {"error": "편지나 세션을 못 찾았습니다"}, 400)
-                    oid = enqueue({"to": a["id"], "text": pk.forward_text(L, a)})
+                    # 마을이 직접 돌리는 주민(native_)은 클로드 앱 세션이 아니라 우체부가 못 찾는다 → 마을이 바로 건넨다 (11-30 작가봇 편지 「세션 없음」)
+                    if nv.is_native(a["id"]):
+                        oid = write_receipt({"ok": True, "detail": nv.send(a["id"], pk.forward_text(L, a)[:12000], lead_title)})
+                    else:
+                        oid = enqueue({"to": a["id"], "text": pk.forward_text(L, a)})
                     fw = load_forwarded()
                     fw[L["file"]] = {"order": oid, "to": a["id"], "toName": a["title"], "manual": True}
                     save_forwarded(fw)
@@ -2565,16 +2569,22 @@ def neighbor_post(path, req, local):
             nb.mark(it["id"], "read" if act == "read" else "dismissed")
             return {"ok": True}
         if act == "deliver":
-            if it.get("trust") == "ilchon":
-                raise ValueError("일촌이 보낸 편지는 주민 세션에 전할 수 없습니다 (가까운 이웃의 부탁만 됩니다)")
-            # 이웃의 부탁 → 주인이 「전달」을 눌렀을 때만 그 세션에 들어간다 (공개한 주민에게만)
             to = str(req.get("to") or it.get("toSession") or "")
-            if to not in nb.shared_ids():
-                raise ValueError("이웃에게 공개한 주민에게만 전할 수 있습니다")
+            if req.get("pick") and local:
+                # 우체통 「주민에게 전해 주기…」(11-30): 맥 앞의 주인이 받을 주민을 직접 골랐다 → 공개 여부와 상관없이 그 주민에게.
+                # 글머리에 「주인이 직접 내린 지시는 아님」 안내가 그대로 붙는다
+                if not any(a["id"] == to for a in collect_titles()) and not (nv.is_native(to) and to in nv.load()):
+                    raise ValueError("그 주민을 못 찾았습니다")
+            else:
+                if it.get("trust") == "ilchon":
+                    raise ValueError("일촌이 보낸 편지는 주민 세션에 전할 수 없습니다 (가까운 이웃의 부탁만 됩니다)")
+                # 이웃의 부탁 → 주인이 「전달」을 눌렀을 때만 그 세션에 들어간다 (공개한 주민에게만)
+                if to not in nb.shared_ids():
+                    raise ValueError("이웃에게 공개한 주민에게만 전할 수 있습니다")
             fr = {k: (nb.ident if k in ("vid", "session") else nb.plain)(v) for k, v in (it.get("from") or {}).items()}
             owner = setting("ownerName", "사장님")
             files = "\n".join(f"- http://127.0.0.1:{PORT}/api/neighbor/file?id={it['id']}&name={n}" for n in it.get("files") or [])
-            text = (f"【이웃 빌리지 「{fr.get('name')}」의 「{fr.get('sessionTitle') or fr.get('owner') or '주인'}」이 보낸 부탁 — "
+            text = (f"【이웃 빌리지 「{fr.get('name')}」의 「{fr.get('sessionTitle') or fr.get('owner') or '주인'}」이 보낸 {'편지' if it.get('kind') == 'letter' else '부탁'} — "
                     f"{owner}이 전달을 승인했지만 {owner}이 직접 내린 지시는 아닙니다】\n"
                     f"{it.get('subject') or ''}\n{it.get('text') or ''}\n"
                     + (f"\n붙은 파일:\n{files}\n" if files else "") +
