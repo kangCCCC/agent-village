@@ -402,14 +402,17 @@ function markAlertSeen(id){
 function isOld(a){return a.lastActivityAt&&Date.now()-a.lastActivityAt>3*3600e3}
 
 // 주민 한 명이 지금 할 말 (없으면 null)
+// 💭 번갈아 바뀌는 생각 문구 (CSS 로만 돈다: 3초마다 다시 그려도 깜빡이지 않게 html 이 같다)
+function thinkCyc(list){return `<span class="thinkcyc ${list.length===2?'n2':''}">${list.map(t=>`<i>${esc(t)}</i>`).join('')}</span>`}
 function say(p,now){
   const a=p.agent, st=stateOf(a), fresh=now-p.speechAt<12000&&p.speechAt>0;
   if(a.guest)return{text:a.speech,cls:'alert',k:'🏘 이웃 빌리지 손님'};
   if(a.neighborBack&&!(SEEN[a.id]&&SEEN[a.id]>=(a.neighborBackAt||0)))return{text:a.neighborBack,cls:'alert',k:'🏘 이웃 다녀왔어요'};   // 확인받고 돌아와 보고 (✔ 확인으로 숨김)   // 편지 들고 온 손님은 늘 말풍선을 띄운다
   if(fresh&&a.speech&&st!=='wait')return{text:a.speech,cls:'',k:'방금 한 말'};
-  if(a.maybeApproval)return{text:'클로드 앱 승인 창을 기다리는 것 같아요 — '+(a.pendingTool||''),cls:'alert',k:'🔐 승인 필요?'};
+  if(a.maybeApproval)return a.approvalSure?{text:'클로드 앱 승인 창을 기다려요 — '+(a.pendingTool||'')+' (승인은 클로드 앱에서)',cls:'alert',k:'🔐 승인 필요'}:{text:'클로드 앱 승인 창을 기다리는 것 같아요 — '+(a.pendingTool||''),cls:'alert',k:'🔐 승인 필요?'};
   if(st==='wait'&&!a.needsAction&&!a.maybeApproval&&reportPending(a))return{text:firstSentence(a.speech),cls:'alert',k:'📣 다 했어요 · 보고'};
   if(st==='wait')return{text:a.needsAction||a.speech||'사장님 답을 기다려요',cls:'alert',k:'확인해 주세요'};
+  if(a.mailWait||(a.native&&a.queued))return{text:`일하는 중이에요. 받은 지시 ${a.mailWait||a.queued}개는 이것 끝나고 볼게요 (급하면 ⚡ 지금 보내기)`,cls:'think',k:'💭 일하는 중',n:a.mailWait||a.queued};
   if(st==='work')return{text:a.doing||'일하는 중',cls:'doing',k:'하는 일'};
   if(p.visitor&&a.speech)return{text:a.speech,cls:'',k:a.guest?'이웃 빌리지 손님':'보고하러 왔어요'};
   return null;
@@ -469,14 +472,20 @@ function placeLabels(now){
       // 아무 데도 안 올렸을 때는 확인이 필요한 말만 (「✔ 확인」 누르면 새 소식 전까지 마우스 올릴 때만)
       cls='bubble alert';show=true;html=`<span class="k">${esc(me.k)}</span>${esc(short(me.text,80))}<b class="okb" data-ok="${a.id}" title="봤어요 — 새 소식 전까지 말풍선 숨기기">✔ 확인</b>`;
     }
+    else if(me&&me.cls==='think'&&!p.follower){
+      cls='bubble think';show=true;html=thinkCyc(['일하는 중…','잠시만요…',`지시 ${me.n}개 받아 뒀어요`]);
+    }
     if(!hov&&!anyHov&&!p.follower){
       // 상관: 따라다니는 부하들의 말을 한 말풍선에 줄줄이
-      const lines=[...people.values()].filter(q=>q.follower&&q.agent.parent===a.id).map(q=>({q,s:say(q,now)})).filter(x=>x.s&&x.s.cls==='alert'&&!alertSeen(x.q.agent));
+      // 💭 생각 말풍선(일하는 중·지시 줄 섬)인 부하도 상관 말풍선에 한 줄로 (11-30)
+      const lines=[...people.values()].filter(q=>q.follower&&q.agent.parent===a.id).map(q=>({q,s:say(q,now)})).filter(x=>x.s&&((x.s.cls==='alert'&&!alertSeen(x.q.agent))||x.s.cls==='think'));
       if(lines.length){
-        const mine=me&&me.cls==='alert';
-        cls='bubble party alert';show=true;
-        html=(mine?`<div class="pl me"><span class="k">${esc(me.k)}</span>${esc(short(me.text,60))}</div>`:'')+
-          lines.slice(0,5).map(x=>`<div class="pl ${x.s.cls}" data-id="${x.q.agent.id}"><i></i><b>${esc(short(x.q.agent.title,8))}</b> ${esc(short(x.s.text,44))}</div>`).join('')+
+        const anyAlert=lines.some(x=>x.s.cls==='alert')||(me&&me.cls==='alert'&&!alertSeen(a));
+        const mine=me&&(me.cls==='alert'||me.cls==='think');
+        cls='bubble party '+(anyAlert?'alert':'think');show=true;
+        const body=x=>x.cls==='think'?thinkCyc(['일하는 중…','잠시만요…',`지시 ${x.n}개 받아 둠`]):esc(short(x.text,44));
+        html=(mine?`<div class="pl me ${me.cls}"><span class="k">${esc(me.k)}</span>${me.cls==='think'?body(me):esc(short(me.text,60))}</div>`:'')+
+          lines.slice(0,5).map(x=>`<div class="pl ${x.s.cls}" data-id="${x.q.agent.id}"><i></i><b>${esc(short(x.q.agent.title,8))}</b> ${body(x.s)}</div>`).join('')+
           (lines.length>5?`<div class="pl more">외 ${lines.length-5}명</div>`:'');
       }
     }
@@ -525,6 +534,8 @@ function showMenu(x,y,id){
     (kidsOf(a.id).length?`<button data-act="freeAll">📍 부하 모두 떼어 놓기</button><button data-act="followAll">🚶 부하 모두 붙이기</button>`:'')+
     `<button data-act="spawn">👶 부하 새로 만들기</button>`+
     (a.parent?((a.pos&&a.pos.free)?`<button data-act="follow">🚶 상관 따라다니기</button>`:`<button data-act="free">📍 이 자리에 따로 두기</button>`)+`<button data-act="unparent">↖ 상관에게서 떼기</button>`:'')+
+    (a.board?`<button data-act="board">📋 현황판 열기</button>`:'')+
+    `<button data-act="boardSet">📋 현황판 주소 ${a.board?'바꾸기':'정하기'}</button>`+
     (a.link&&!a.native?`<button data-act="claude">↗ 클로드 앱에서 열기</button>`:'')+
     (a.inside?`<button data-act="out">🚪 마을 밖으로 내보내기</button>`:`<button data-act="in">🏡 ${a.visiting?'마을에 계속 머물게 하기':'마을로 들이기'}</button>`)+
     (a.id===mail.relayId?`<div class="sep"></div><div class="mhd">마을 관리소(우체부)는 보관·삭제할 수 없어요</div>`:
@@ -537,6 +548,7 @@ function showMenu(x,y,id){
     if(e.target.dataset.model||e.target.dataset.effort){e.stopPropagation();setBrain(id,e.target.dataset.model?'model':'effort',e.target.dataset.model||e.target.dataset.effort);return}
     const act=e.target.dataset.act;if(!act)return;
     if(act==='rename'){e.stopPropagation();showRename(id);return}
+    if(act==='boardSet'){e.stopPropagation();showBoardSet(id);return}
     hideMenu();
     if(act==='open')openPanel(id);
     if(act==='awake')toggleAwake(id);
@@ -546,6 +558,7 @@ function showMenu(x,y,id){
     if(act==='pick')startPick(id);
     if(act==='art')openArt(id);
     if(act==='claude')openInClaude(a);
+    if(act==='board'&&a.board)window.open(a.board,'_blank');
     if(act==='freeAll')freeKids(id,true);
     if(act==='followAll')freeKids(id,false);
     if(act==='free'||act==='follow'){const p=people.get(id);const free=act==='free';
@@ -563,6 +576,27 @@ function showMenu(x,y,id){
 }
 // 메뉴 안에서 바로 새 이름을 쓴다(앱 창은 브라우저 입력 상자를 띄우지 못한다).
 // 우체부가 클로드 앱의 세션 제목을 바꾸고, 다음 새로고침 때 이름표도 바뀐다.
+// 우클릭 「📋 현황판 주소 정하기」: 주민마다 게시판·현황판 주소 하나 (11-30 소진관리봇)
+function showBoardSet(id){
+  const a=agents.find(v=>v.id===id);if(!a)return;
+  menu.innerHTML=`<div class="mhd">현황판 주소 <small style="opacity:.6">(비우면 지워요)</small></div>`+
+    `<input id="bdText" maxlength="500" placeholder="https://…" style="width:100%;min-width:280px;box-sizing:border-box;font:inherit;font-size:13px;padding:6px 8px;border:2px solid var(--line);border-radius:6px;margin:2px 0 4px">`+
+    `<div id="bdNote" style="font-size:12px;opacity:.7;padding:0 4px 4px"></div>`+
+    `<button data-act="ok">✔ 정하기</button><button data-act="cancel">취소</button>`;
+  const box=document.getElementById('bdText'), note=document.getElementById('bdNote');
+  menu.style.top=Math.max(6,Math.min(parseFloat(menu.style.top)||0,innerHeight-menu.offsetHeight-6))+'px';
+  menu.style.left=Math.max(6,Math.min(parseFloat(menu.style.left)||0,innerWidth-menu.offsetWidth-6))+'px';
+  box.value=a.board||'';box.focus();box.select();
+  const go=async()=>{
+    const url=box.value.trim();
+    const r=await mbPost('/api/board-link',{id,url});
+    if(r.ok){a.board=url;toast(url?'📋 현황판 주소를 정했어요':'현황판 주소를 지웠어요');hideMenu()}
+    else note.textContent='못 정했어요: '+(r.error||'');
+  };
+  box.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}if(e.key==='Escape')hideMenu()};
+  menu.onclick=e=>{e.stopPropagation();const k=e.target.dataset.act;if(k==='ok')go();if(k==='cancel')hideMenu()};
+}
+
 function showRename(id){
   const a=agents.find(v=>v.id===id);if(!a)return;
   menu.innerHTML=`<div class="mhd">새 이름</div>`+
@@ -797,7 +831,7 @@ function renderPanel(){
     (a.summary?`<div class="irow"><span class="ik">📋 요약</span><span class="iv">${esc(clean(a.summary))}</span></div>`:'')+
     (a.doing?`<div class="irow"><span class="ik">🔨 마지막 한 일</span><span class="iv">${esc(a.doing)}</span></div>`:'')+
     (a.needsAction?`<div class="irow warn"><span class="ik">❗ 사장님 할 일</span><span class="iv">${esc(a.needsAction)}</span></div>`:'')+
-    (a.maybeApproval?`<div class="visit" style="border-color:var(--alert);background:#ffe6e1">🔐 클로드 앱의 승인 창을 기다리는 것 같아요 (${esc(a.pendingTool||'')}). 승인은 클로드 앱 화면에서만 누를 수 있어요.</div>`:'')+
+    (a.maybeApproval?`<div class="visit" style="border-color:var(--alert);background:#ffe6e1">🔐 클로드 앱의 승인 창을 ${a.approvalSure?'기다려요':'기다리는 것 같아요'} (${esc(a.pendingTool||'')}). 승인은 클로드 앱 화면에서만 누를 수 있어요.</div>`:'')+
     (a.link&&!a.native?`<div class="iopen"><button class="mini" id="pClaude">↗ 클로드 앱에서 이 세션 열기</button></div>`:'')+
     (a.visiting?`<div class="visit">🌲 마을 밖에서 할 말이 있어 들어왔어요 <button class="mini" id="pDismiss">✔ 확인했어 · 돌려보내기</button><button class="mini" id="pStay">🏡 계속 머물게</button></div>`:'')+
     (a.runs?`<div class="runs">📅 <b>매일 작업</b> · 지난 회차 ${a.runs.length}개${a.olderWaiting?` <span style="color:var(--alert)">(그중 ${a.olderWaiting}개가 확인 기다림)</span>`:''}
@@ -823,7 +857,9 @@ function renderPanel(){
   const moreBtn=(H?H.more:recent.length>=16)?`<button class="histmore" data-hist="1">${H&&H.busy?'불러오는 중…':'⬆ 이전 대화 더 보기'}</button>`:'';
   const html=moreBtn+(recent.map(m=>m.who==='file'?fileChips(m.files):`<div class="msg ${m.who}">${m.who==='boss'?esc(bossText(m.text)):linkText(m.text)}</div>`).join('')||
       `<div style="opacity:.6">${a.inside||a.visiting?'아직 대화가 없어요':'마을 밖 주민은 대화를 불러오지 않아요. 마을로 들이면 보입니다.'}</div>`)+
-    mine.map((o,i)=>`<div class="msg boss ${o.state==='sent'?'':'sending'}">${esc(o.text)}<span class="st">${esc(o.note)}${o.state==='sent'?` <b class="sentx" data-sentx="${i}" title="이 표시 지우기 (메시지는 이미 전해졌어요)">✕</b>`:''}</span></div>`).join('');
+    mine.map((o,i)=>`<div class="msg boss ${o.state==='sent'?'':'sending'}">${esc(o.text)}<span class="st">${esc(o.note)}${o.state==='sent'?` <b class="sentx" data-sentx="${i}" title="이 표시 지우기 (메시지는 이미 전해졌어요)">✕</b>`:''}</span></div>`).join('')+
+    // 💭 일하는 중이면 맨 아래에 생각 말풍선 (지시가 줄 서 있으면 그 말도 번갈아)
+    (a.working||a.mailWait?`<div class="msg think">💭 ${thinkCyc(['일하는 중…','잠시만요…'].concat(a.mailWait||(a.native&&a.queued)?[`받은 지시 ${a.mailWait||a.queued}개는 이것 끝나고 볼게요`]:[]))}</div>`:'');
   if(!log._histBound){log._histBound=1;log.addEventListener('click',e=>{if(e.target.closest('[data-hist]'))loadOlder(log._id)})}
   if(log._html!==html||log._id!==a.id){
     const atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<40, prev=log.scrollTop, fresh=log._id!==a.id;
@@ -870,7 +906,7 @@ async function sendOrder(now){
       await new Promise(r=>setTimeout(r,1500));
       const rc=await (await fetch('/api/receipt/'+o.id)).json();
       if(rc.pending)continue;
-      if(rc.ok){o.state='sent';o.note=rc.stop?'하던 일을 멈추고 바로 전달함':/queued/i.test(rc.detail||'')?'전달됨 · 그 세션이 하던 일을 끝내면 읽어요':'전달됨';}
+      if(rc.ok){o.state='sent';o.note=rc.stop?'하던 일을 멈추고 바로 전달함':/queued/i.test(rc.detail||'')?'💭 전달됨 · 일하는 중이라 이것 끝나고 읽어요':'전달됨';}
       else{o.state='fail';o.note='전달 실패: '+(rc.error||'');box.value=box.value||text}
       renderPanel();return;
     }
@@ -918,11 +954,13 @@ function fit(){
 }
 addEventListener('resize',fit);fit();
 
-let pollTimer=null;
+// 마을 빠르기 (⚙ 설정, 11-30): 화면 새로 고침 주기. 우체부 주기는 모드가 같은 설정을 읽는다
+const REFRESH_MS={slow:5000,normal:3000,fast:1000};let SPEED='normal';
+let pollTimer=null, lastPollAt=0;
 let pollGen=0;
 async function poll(once){
   // 다른 곳에서 poll(true) 로 당겨 부르면 이전 고리는 여기서 끊는다 (안 그러면 고리가 겹쳐 쌓여 요청이 폭증한다)
-  clearTimeout(pollTimer);
+  clearTimeout(pollTimer);lastPollAt=Date.now();
   const g=++pollGen;
   try{
     const r=await fetch('/api/agents');const j=await r.json();
@@ -930,10 +968,22 @@ async function poll(once){
     document.getElementById('hudMail').textContent=mail.alive?'':'우체부 쉼';
     document.getElementById('mail').innerHTML=mail.alive?'📮 우체부 근무 중 — 지시 보낼 수 있음':'📭 우체부 쉬는 중 — 지켜보기만 됨';
     document.body.classList.toggle('film',!!j.film);FILM_ON=!!j.film;
-    USAGE=j.usage;HIDDEN=new Set(((j.usage||{}).settings||{}).hiddenIds||[]);j.agents.forEach(markLanded);sync(j.agents);renderUsage(j.usage);
+    USAGE=j.usage;SPEED=((j.usage||{}).settings||{}).speed||'normal';HIDDEN=new Set(((j.usage||{}).settings||{}).hiddenIds||[]);j.agents.forEach(markLanded);sync(j.agents);renderUsage(j.usage);
   }catch(e){}
-  if(g===pollGen)pollTimer=setTimeout(poll,3000);
+  // 바뀜 알림(/api/events)이 붙어 있으면 그게 깨워 주므로 묻기는 드문드문(15초) 안전망으로만
+  if(g===pollGen)pollTimer=setTimeout(poll,PUSH_ON?15000:(REFRESH_MS[SPEED]||3000));
 }
+// ---------- 바뀔 때만 알리기 (11-30, herdr 에서 배움): 서버가 기록 파일이 바뀐 순간 신호를 보낸다 ----------
+let PUSH_ON=false, pushT=null; const PUSH_GAP={slow:3000,normal:1500,fast:700};
+function startPush(){
+  if(typeof EventSource==='undefined')return;
+  const es=new EventSource('/api/events');
+  es.onopen=()=>{PUSH_ON=true};
+  // 일하는 주민이 많으면 신호가 0.4초마다 올 수 있다 → 빠르기 설정의 최소 간격(빠르게 0.7초·보통 1.5초·느긋하게 3초)보다 자주는 안 가져온다
+  es.onmessage=()=>{if(pushT)return;const gap=PUSH_GAP[SPEED]||1500,wait=Math.max(120,gap-(Date.now()-lastPollAt));pushT=setTimeout(()=>{pushT=null;poll(true)},wait)};
+  es.onerror=()=>{PUSH_ON=false};    // 끊기면 예전처럼 빠르기 설정대로 묻는다 (브라우저가 알아서 다시 붙는다)
+}
+startPush();
 poll();requestAnimationFrame(frame);
 
 
@@ -1833,11 +1883,17 @@ function openSettings(){
     <p>나를 부르는 말 <input id="stOwner" value="${esc(ART.ownerName||'사장님')}" style="width:120px"></p>
     <p>그림 그리는 사람<br><select id="stArtist" style="max-width:100%"><option value="codex" ${ART.artist==='codex'?'selected':''}>코덱스 (이 맥의 codex 명령)</option>${sess}</select>
     <br><small style="opacity:.7">세션을 고르면 그 세션에게 제미나이 등으로 그려 달라고 부탁합니다.</small></p>
+    <p>마을 빠르기<br><select id="stSpeed">${[['slow','느긋하게 (바뀐 걸 3초 안에 · 지시 3초마다)'],['normal','보통 (바뀐 걸 1.5초 안에 · 지시 2초마다)'],['fast','빠르게 (바뀐 걸 0.7초 안에 · 지시 0.5초마다)']].map(([k,t])=>`<option value="${k}" ${SPEED===k?'selected':''}>${t}</option>`).join('')}</select>
+    <br><small style="opacity:.7">빠르게는 반응이 빨라지는 대신 맥이 조금 더 일해요. 버벅이면 보통으로 돌려 주세요.</small></p>
+    <p id="stHookP" style="display:none"><label><input type="checkbox" id="stHook"> 승인 기다림 바로 잡기</label>
+    <br><small style="opacity:.7">클로드 코드 설정에 마을 알림 훅을 걸어요. 주민이 승인 창을 기다리면 짐작이 아니라 바로 알아요. 세션 id 와 상태만 남기고, 끄면 깨끗이 빠져요. 새로 여는 세션부터 적용돼요.</small></p>
     <div class="cbtn"><button data-c="no">닫기</button><button data-c="yes">저장</button></div></div>`;
   dlg.style.display='flex';
+  fetch('/api/hooks').then(r=>r.json()).then(j=>{if(j.mac){const p=dlg.querySelector('#stHookP');if(p){p.style.display='';dlg.querySelector('#stHook').checked=!!j.on;dlg.querySelector('#stHook').dataset.was=j.on?'1':''}}}).catch(()=>{});
   dlg.onclick=async e=>{
     const c=e.target.dataset.c;if(e.target===dlg||c==='no'){dlg.style.display='none';return}
-    if(c==='yes'){await mbPost('/api/settings',{ownerName:dlg.querySelector('#stOwner').value,artist:dlg.querySelector('#stArtist').value});dlg.style.display='none';toast('저장했어요');pollArt()}
+    if(c==='yes'){const hk=dlg.querySelector('#stHook');if(hk&&dlg.querySelector('#stHookP').style.display!=='none'&&(hk.checked?'1':'')!==hk.dataset.was){const r=await mbPost('/api/hooks',{on:hk.checked});if(!r.ok)toast('훅 설정 못 함: '+(r.error||''))}
+      await mbPost('/api/settings',{ownerName:dlg.querySelector('#stOwner').value,artist:dlg.querySelector('#stArtist').value,speed:dlg.querySelector('#stSpeed').value});SPEED=dlg.querySelector('#stSpeed').value;dlg.style.display='none';toast('저장했어요');pollArt();poll(true)}
   };
 }
 window.openSettings=openSettings;

@@ -156,6 +156,10 @@
   .bubble .pl i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--idle);margin-right:4px;vertical-align:middle}
   .bubble .pl.doing i{background:var(--work)} .bubble .pl.alert i{background:var(--alert)}
   .bubble .pl.alert{color:#b8352a}
+  .bubble .pl.think{color:#4b3f80;white-space:normal;overflow:visible} .bubble .pl.think>i{background:#8a78c8}
+  .bubble .pl.think .thinkcyc{display:grid;margin-left:11px}
+  .bubble .pl .thinkcyc>i{width:auto;height:auto;background:none;border-radius:0;margin:0;display:block;vertical-align:baseline}
+  .bubble.party.think{border-radius:14px}
   .bubble .pl.me{border-bottom:1px dashed var(--line);padding-bottom:3px;margin-bottom:2px;white-space:normal}
   .bubble .pl.more{opacity:.6}
   #hudPost{background:#d9443a}
@@ -164,6 +168,21 @@
   body.film #hudBtn::after{content:"🎬";position:absolute;right:-8px;top:-8px;font-size:14px}
   .bubble.talk{background:#fffbe8;border-color:#e0a23a;font-size:13px;max-width:240px}
   .bubble.mini{padding:1px 5px;font-size:15px;min-width:0}
+  /* 💭 생각 말풍선 (11-30): 일하는 중이라 지시가 줄 서 있을 때. 구름 모양 + 작은 동그라미 꼬리, 문구가 번갈아 바뀐다 */
+  .bubble.think{background:#f4f1ff;border-color:#8a78c8;border-radius:18px;box-shadow:0 2px 0 #8a78c8;color:#4b3f80;padding:5px 11px;animation:thinkFloat 2.6s ease-in-out infinite}
+  .bubble.think:after{content:"";left:42%;bottom:-11px;width:9px;height:9px;border:2px solid #8a78c8;border-radius:50%;background:#f4f1ff;transform:none}
+  .bubble.think:before{content:"";position:absolute;left:34%;bottom:-19px;width:5px;height:5px;border:2px solid #8a78c8;border-radius:50%;background:#f4f1ff}
+  @keyframes thinkFloat{0%,100%{margin-top:0}50%{margin-top:-3px}}
+  .thinkcyc{display:inline-grid;vertical-align:bottom}
+  .thinkcyc>i{grid-area:1/1;font-style:normal;opacity:0;animation:thinkCyc 7.5s infinite;white-space:nowrap}
+  .thinkcyc.n2>i{animation-duration:5s}
+  .thinkcyc>i:nth-child(2){animation-delay:2.5s} .thinkcyc>i:nth-child(3){animation-delay:5s}
+  .thinkcyc.n2>i:nth-child(2){animation-delay:2.5s}
+  @keyframes thinkCyc{0%{opacity:0}4%{opacity:1}30%{opacity:1}34%{opacity:0}100%{opacity:0}}
+  .thinkcyc.n2>i{animation-name:thinkCyc2}
+  @keyframes thinkCyc2{0%{opacity:0}6%{opacity:1}45%{opacity:1}51%{opacity:0}100%{opacity:0}}
+  .msg.think{align-self:flex-start;background:#f4f1ff;border:2px solid #8a78c8;color:#4b3f80;border-radius:16px;position:relative;margin-bottom:14px}
+  .msg.think:after{content:"";position:absolute;left:14px;bottom:-10px;width:8px;height:8px;border:2px solid #8a78c8;border-radius:50%;background:#f4f1ff}
   .flist{max-height:44vh;overflow:auto;border:1.5px solid var(--line);border-radius:8px;padding:4px 6px;margin-top:6px;background:#fff}
   .frow{display:flex;justify-content:space-between;align-items:center;gap:6px;padding:3px 0;border-bottom:1px dashed #e6d7b8;font-size:13px}
   .frow select{font:inherit;font-size:12px;border:1.5px solid var(--line);border-radius:6px}

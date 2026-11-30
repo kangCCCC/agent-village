@@ -114,6 +114,7 @@ def analyze_file(path):
 
 
 DOC_LINKS = os.path.join(DATA, "doc-links.json")
+BOARD_LINKS = os.path.join(DATA, "board-links.json")   # 주민별 현황판 주소 {세션id: 주소}
 _doc_memo = {"loaded": False, "map": {}}
 
 
@@ -555,6 +556,7 @@ def collect():
     manual = load_tree()
     agents = []
     now = time.time()
+    hooks_map = hook_states()
     auto_in = 0
     visitors = 0
     dismissed = load_dismissed()
@@ -582,8 +584,9 @@ def collect():
             # 일을 끝낸 보고(completed)도 15분 동안은 들어와서 알린다 (11-25 끝낸 보고가 안 들어오던 일)
             (now - last < 900 and summ.get("status_category") in ("review_ready", "blocked", "completed")))
         visitors += visiting
+        hk = hooks_map.get(d.get("lastAssistantCliSessionId") or d.get("cliSessionId") or "")
         if jp and (inside or visiting):
-            info = analyze_file(jp)
+            info = dict(analyze_file(jp))      # 사본: 아래에서 고치는 값이 저장해 둔 분석 결과에 남지 않게
             # 도구를 부른 채 결과 없이 25초 넘게 조용하면 클로드 앱 승인 창을 기다리는 중일 수 있다
             idle_s = now - os.path.getmtime(jp)
             info["maybeApproval"] = bool(info.get("working") and info.get("pendingTool") and 25 < idle_s < 600)
@@ -591,6 +594,18 @@ def collect():
             if info["working"] and now - os.path.getmtime(jp) > 600:
                 info["working"] = False
                 info["stalled"] = True
+            # 클로드 코드 훅이 알려 준 상태가 짐작보다 정확하다 (herdr 방식)
+            if hk and now - hk[1] < 3600:
+                if hk[0] == "blocked" and os.path.getmtime(jp) <= hk[1] + 3:   # 승인 요청 뒤로 기록이 더 쌓였으면 이미 풀린 것
+                    info["maybeApproval"] = True
+                    info["approvalSure"] = True
+                    info["working"] = True
+                    info["stalled"] = False
+                elif hk[0] == "working" and hk[1] >= os.path.getmtime(jp) - 5:
+                    info["maybeApproval"] = False
+                    if now - hk[1] < 600:
+                        info["working"] = True
+                        info["stalled"] = False
         elif jp:
             # 마을 밖은 가볍게: 기록이 1분 안에 바뀌었으면 일하는 중으로만 본다
             info["working"] = now - os.path.getmtime(jp) < 60
@@ -682,9 +697,258 @@ def collect():
             "working": run, "queued": queued,
             "tokens": tk.summary_for([rec.get("cli")]) if eng == "claude" else None,
         })
+    boards = read_json_nb(BOARD_LINKS) or {}
+    try:
+        waits = mail_waits({a["id"]: bool(a.get("working")) for a in agents})
+    except Exception:
+        waits = {}
     for a in agents:
+        if waits.get(a["id"]):
+            a["mailWait"] = waits[a["id"]]      # 지시가 줄 서 있음: 하던 일 끝나면 읽는다
         a.pop("turnIds", None)       # 요약 판정에만 쓰고 화면에는 안 보낸다
+        a["board"] = str(boards.get(a["id"], "") or "")   # 「📋 현황판 열기」 주소 (11-30)
     return agents
+
+
+_COLLECT = {"at": 0.0, "val": None}
+_COLLECT_LOCK = threading.Lock()
+
+
+def collect_cached(max_age=0.8):
+    """여러 화면(맥 창·폰)이 동시에 물어도 0.8초 안이면 한 번 모은 걸 같이 쓴다 (11-30 빠르기 설정 대비)"""
+    with _COLLECT_LOCK:
+        if _COLLECT["val"] is not None and time.time() - _COLLECT["at"] < max_age:
+            return _COLLECT["val"]
+        v = collect()
+        _COLLECT.update(at=time.time(), val=v)
+        return v
+
+
+_ENQ = {}
+
+
+def _enqueue_times(jp):
+    """세션 기록 꼬리(2MB)에서 「메시지를 받아 넣음(enqueue)」 시각들(밀리초). 기록이 바뀔 때만 다시 읽는다"""
+    try:
+        st = os.stat(jp)
+    except OSError:
+        return []
+    key = (st.st_mtime, st.st_size)
+    c = _ENQ.get(jp)
+    if c and c[0] == key:
+        return c[1]
+    out = []
+    try:
+        with open(jp, "rb") as f:
+            f.seek(max(0, st.st_size - 2_000_000))
+            tail = f.read().decode("utf-8", "ignore")
+        import datetime as _dt
+        for m in re.finditer(r'"type":"queue-operation","operation":"enqueue","timestamp":"([^"]+)"', tail):
+            try:
+                out.append(_dt.datetime.fromisoformat(m.group(1).replace("Z", "+00:00")).timestamp() * 1000)
+            except ValueError:
+                pass
+    except OSError:
+        pass
+    _ENQ[jp] = (key, out)
+    return out
+
+
+def mail_waits(working):
+    """우체부가 「줄 섰음(queued)」으로 넘긴 지시 중 받는 세션이 아직 안 읽은 것 수 {세션id: 개수} (11-30)
+    - 클로드 앱은 줄 선 메시지를 하던 턴이 끝날 때 세션에 넣는다 → 그 뒤 기록에 enqueue 가 찍힌다
+    - 지시 시각 뒤에 찍힌 enqueue 하나를 지시 하나가 읽힌 것으로 본다 (다른 메시지 때문에 일찍 지워질 수는 있어도, 다 읽었는데 남지는 않게)
+    - 받는 세션이 일을 안 하고 있으면 1분 지난 건 읽은 것으로 본다"""
+    rdir = os.path.join(DATA, "receipts")
+    now = time.time()
+    per = {}
+    try:
+        names = os.listdir(rdir)
+    except OSError:
+        return {}
+    for n in names:
+        p = os.path.join(rdir, n)
+        try:
+            if now - os.path.getmtime(p) > 6 * 3600:
+                continue
+        except OSError:
+            continue
+        rc = read_json_nb(p)
+        if not rc or not rc.get("ok") or "delivery: queued" not in str(rc.get("detail", "")):
+            continue
+        to, at = rc.get("to") or "", float(rc.get("at") or 0)
+        if not working.get(to) and now * 1000 - at > 60_000:
+            continue
+        per.setdefault(to, []).append(at)
+    out = {}
+    for to, ats in per.items():
+        jp = JPATH.get(to)
+        if not jp:
+            continue
+        enq = sorted(_enqueue_times(jp))
+        left = 0
+        k = 0
+        for at in sorted(ats):
+            while k < len(enq) and enq[k] < at:
+                k += 1
+            if k < len(enq):
+                k += 1            # 이 지시는 읽힘
+            else:
+                left += 1
+        if left:
+            out[to] = left
+    return out
+
+
+# ---------- 11-30 herdr 에서 배운 것 ① 클로드 코드 훅으로 상태 바로 알기 ----------
+# herdr 는 클로드 코드 훅(PermissionRequest → 막힘, PreToolUse·PostToolUse·UserPromptSubmit → 일함, Stop → 쉼)으로
+# 상태를 짐작 없이 안다. 마을도 같은 훅을 ~/.claude/settings.json 에 걸고(⚙ 설정에서 켜고 끔),
+# 훅은 세션 id 와 상태만 hook-events.log 에 한 줄 남긴다 (도구 입력 내용은 남기지 않는다)
+HOOK_LOG = os.path.join(DATA, "hook-events.log")
+HOOK_SCRIPT = os.path.join(DATA, "village-hook.sh")
+HOOK_EVENTS = {"PermissionRequest": "blocked", "PreToolUse": "working", "PostToolUse": "working",
+               "PostToolUseFailure": "working", "UserPromptSubmit": "working", "Stop": "idle"}
+CLAUDE_SETTINGS = os.path.join(os.path.expanduser("~"), ".claude", "settings.json")
+_HOOKST = {"size": -1, "map": {}}
+
+
+def hook_states():
+    """클로드 세션 id(cli) → (상태, 시각초). 로그가 커질 때만 새 줄을 읽는다"""
+    try:
+        sz = os.path.getsize(HOOK_LOG)
+    except OSError:
+        return {}
+    if sz == _HOOKST["size"]:
+        return _HOOKST["map"]
+    start = _HOOKST["size"] if 0 <= _HOOKST["size"] <= sz else 0
+    if start == 0:
+        _HOOKST["map"] = {}
+    try:
+        with open(HOOK_LOG, "rb") as f:
+            f.seek(max(start, sz - 2_000_000))
+            for line in f.read().decode("utf-8", "ignore").splitlines():
+                parts = line.split()
+                if len(parts) == 3 and parts[0].isdigit():
+                    _HOOKST["map"][parts[2]] = (parts[1], int(parts[0]))
+    except OSError:
+        return _HOOKST["map"]
+    _HOOKST["size"] = sz
+    if sz > 5_000_000:                 # 5MB 넘으면 마지막 상태만 남기고 비운다
+        try:
+            now = int(time.time())
+            with open(HOOK_LOG + ".tmp", "w", encoding="utf-8") as f:
+                for sid, (st, at) in _HOOKST["map"].items():
+                    if now - at < 86400:
+                        f.write(f"{at} {st} {sid}\n")
+            os.replace(HOOK_LOG + ".tmp", HOOK_LOG)
+            _HOOKST["size"] = os.path.getsize(HOOK_LOG)
+        except OSError:
+            pass
+    return _HOOKST["map"]
+
+
+def _hook_cmd(state):
+    return f'/bin/sh "{HOOK_SCRIPT}" {state}'
+
+
+def hooks_installed():
+    try:
+        with open(CLAUDE_SETTINGS, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return "village-hook.sh" in json.dumps(d.get("hooks") or {}, ensure_ascii=False)
+
+
+def set_hooks(on):
+    """⚙ 「승인 기다림 바로 잡기」: 클로드 코드 설정에 마을 훅을 걸거나 뺀다. 다른 훅은 건드리지 않는다"""
+    if plat.IS_WIN:
+        raise RuntimeError("이 기능은 맥에서만 됩니다")
+    script = ("#!/bin/sh\n# 에이전트빌리지: 클로드 코드 상태 알림 (승인 기다림·일함·쉼). 세션 id 와 상태만 한 줄 남긴다\n"
+              f'LOG="{HOOK_LOG}"\n'
+              "sid=$(cat | grep -o '\"session_id\" *: *\"[^\"]*\"' | head -1 | sed 's/.*\"\\([^\"]*\\)\"$/\\1/')\n"
+              '[ -n "$sid" ] && printf \'%s %s %s\\n\' "$(date +%s)" "$1" "$sid" >> "$LOG"\n'
+              "exit 0\n")
+    try:
+        with open(CLAUDE_SETTINGS, encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        d = {}
+    except ValueError:
+        raise RuntimeError("클로드 코드 설정 파일(~/.claude/settings.json)을 읽지 못했습니다. 손으로 고친 흔적이 있으면 먼저 확인해 주세요")
+    hooks = d.get("hooks") or {}
+    # 먼저 우리 것을 모두 뺀다
+    for ev in list(hooks.keys()):
+        groups = []
+        for g in hooks[ev] or []:
+            hs = [h for h in (g.get("hooks") or []) if "village-hook.sh" not in str(h.get("command", ""))]
+            if hs:
+                groups.append({**g, "hooks": hs})
+        if groups:
+            hooks[ev] = groups
+        else:
+            del hooks[ev]
+    if on:
+        with open(HOOK_SCRIPT, "w", encoding="utf-8") as f:
+            f.write(script)
+        os.chmod(HOOK_SCRIPT, 0o700)
+        for ev, st in HOOK_EVENTS.items():
+            hooks.setdefault(ev, []).append({"hooks": [{"type": "command", "command": _hook_cmd(st), "timeout": 5}]})
+    if hooks:
+        d["hooks"] = hooks
+    else:
+        d.pop("hooks", None)
+    os.makedirs(os.path.dirname(CLAUDE_SETTINGS), exist_ok=True)
+    if os.path.exists(CLAUDE_SETTINGS):
+        shutil.copy2(CLAUDE_SETTINGS, CLAUDE_SETTINGS + ".village-bak")   # 고치기 전 사본
+    tmp = CLAUDE_SETTINGS + ".village-tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CLAUDE_SETTINGS)
+    return hooks_installed()
+
+
+# ---------- 11-30 herdr 에서 배운 것 ② 바뀔 때만 알리기 ----------
+# 화면이 3초마다 묻는 대신, 서버가 0.4초마다 기록 파일들의 크기·시각만 훑고(내용은 안 읽는다)
+# 바뀌면 열린 화면들에 「바뀜」 신호를 밀어 준다 (/api/events). 화면은 그때만 새로 가져온다
+CHANGE = {"v": 0}
+CHANGE_COND = threading.Condition()
+
+
+def _watch_sig():
+    sig = []
+    for p in list(JPATH.values()):
+        try:
+            st = os.stat(p)
+            sig.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append(0)
+    for p in (HOOK_LOG, os.path.join(DATA, "receipts"), ORDERS, os.path.join(DATA, "talks.jsonl")):
+        try:
+            sig.append(os.stat(p).st_mtime_ns)
+        except OSError:
+            sig.append(0)
+    try:
+        for p in glob.glob(os.path.join(APP_SESS, "*", "*", "local_*.json")):
+            sig.append(os.stat(p).st_mtime_ns)
+    except OSError:
+        pass
+    return hash(tuple(sig))
+
+
+def watch_worker():
+    last = None
+    while True:
+        try:
+            sig = _watch_sig()
+            if last is not None and sig != last:
+                with CHANGE_COND:
+                    CHANGE["v"] += 1
+                    CHANGE_COND.notify_all()
+            last = sig
+        except Exception:
+            pass
+        time.sleep(0.4)
 
 
 def collect_titles():
@@ -1316,11 +1580,39 @@ class Handler(SimpleHTTPRequestHandler):
             return send_json(self, {"url": f"http://{ip}:{PORT}/?k={phone_token()}" if ip else None,
                                     "tsUrl": f"http://{ts}:{PORT}/?k={phone_token()}" if ts else None,
                                     "tsInstalled": bool(TAILSCALE), "host": HOST, "on": bool(load_settings().get("phone"))})
+        if self.path.startswith("/api/events"):
+            # 바뀔 때만 알리기: 열어 둔 채로 「바뀜」 신호만 흘려보낸다. 10분 뒤 닫으면 화면이 다시 붙는다
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            seen = CHANGE["v"]
+            end = time.time() + 600
+            try:
+                self.wfile.write(b"retry: 2000\ndata: hello\n\n")
+                self.wfile.flush()
+                while time.time() < end:
+                    with CHANGE_COND:
+                        CHANGE_COND.wait_for(lambda: CHANGE["v"] != seen, timeout=20)
+                        v = CHANGE["v"]
+                    if v != seen:
+                        seen = v
+                        self.wfile.write(f"data: {v}\n\n".encode())
+                    else:
+                        self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            self.close_connection = True
+            return
+        if self.path.startswith("/api/hooks"):
+            return send_json(self, {"ok": True, "on": hooks_installed(), "mac": not plat.IS_WIN})
         if self.path.startswith("/api/agents"):
             _post = mail_status().get("postId")
             _office = mail_status().get("relayId")
             # 전용 우체부 세션은 마을에 주민으로 세우지 않는다 (관리소와 따로일 때만)
-            _ag = [x for x in film_view(collect()) if not (_post and _post != _office and x.get("id") == _post)]
+            _ag = [x for x in film_view(collect_cached()) if not (_post and _post != _office and x.get("id") == _post)]
             return send_json(self, {"agents": neighbor_away(with_alias(_ag)) + neighbor_guests(), "film": film_on(), "now": time.time(), "mail": mail_status(),
                                     "usage": {"tokens": tk.totals() if tk.STATE["ready"] else None, "plan": plan_with_since(),
                                               "settings": load_settings()}})
@@ -1474,6 +1766,38 @@ class Handler(SimpleHTTPRequestHandler):
             with open(path, "wb") as f:
                 f.write(raw)
             return send_json(self, {"ok": True, "path": path, "size": len(raw)})
+        if self.path == "/api/hooks":
+            # ⚙ 「승인 기다림 바로 잡기」 켜고 끄기: 클로드 코드 설정 파일을 고치므로 맥 앞에서만
+            if not self._local():
+                return send_json(self, {"error": "이 설정은 맥에서만 바꿀 수 있습니다"}, 403)
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(n) or b"{}")
+                return send_json(self, {"ok": True, "on": set_hooks(bool(req.get("on")))})
+            except Exception as e:
+                return send_json(self, {"error": str(e)[:300]}, 400)
+        if self.path == "/api/board-link":
+            # 우클릭 「📋 현황판 주소 정하기」: 주민마다 현황판(게시판) 주소 하나. 빈 값이면 지운다
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(n) or b"{}")
+                sid, url = str(req.get("id", "")), str(req.get("url", "")).strip()
+                if not valid_id(sid):
+                    return send_json(self, {"error": "세션 id 가 맞지 않습니다"}, 400)
+                if url and not re.match(r"^https?://[^\s]+$", url):
+                    return send_json(self, {"error": "http:// 나 https:// 로 시작하는 주소만 됩니다"}, 400)
+                boards = read_json_nb(BOARD_LINKS) or {}
+                if url:
+                    boards[sid] = url[:500]
+                else:
+                    boards.pop(sid, None)
+                tmp = BOARD_LINKS + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(boards, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, BOARD_LINKS)
+                return send_json(self, {"ok": True})
+            except Exception as e:
+                return send_json(self, {"error": str(e)[:200]}, 400)
         if self.path.startswith("/api/art/"):
             try:
                 n = int(self.headers.get("Content-Length", "0"))
@@ -1601,6 +1925,8 @@ class Handler(SimpleHTTPRequestHandler):
                         cur[k] = str(req[k] or "").strip()[:60]
                 if req.get("lang") in ("ko", "en"):
                     cur["lang"] = req["lang"]
+                if req.get("speed") in ("slow", "normal", "fast"):   # 마을 빠르기 (11-30): 화면 새로 고침·우체부 주기
+                    cur["speed"] = req["speed"]
                 if ("relayUrl" in req or "phone" in req or req.get("phoneReset") or "ilchonOn" in req) and not self._local():
                     return send_json(self, {"error": "이 설정은 맥에서만 바꿀 수 있습니다"}, 403)
                 restart = False
@@ -2549,6 +2875,7 @@ if __name__ == "__main__":
     if hasattr(signal, "SIGUSR1"):      # 윈도우에는 없다
         faulthandler.register(signal.SIGUSR1, all_threads=True)   # 멈춘 곳 찾기: kill -USR1 <서버 pid> → 로그에 모든 스레드 위치
     threading.Thread(target=tk.worker, daemon=True).start()
+    threading.Thread(target=watch_worker, daemon=True).start()
     if os.environ.get("VILLAGE_DATA"):
         die_with_parent()
         # 우편함 전달은 앱 서버 하나만 한다 (개발용 서버까지 돌면 편지가 두 번 간다)
@@ -2562,4 +2889,5 @@ if __name__ == "__main__":
     print(f"에이전트빌리지: http://localhost:{PORT}")
     if not HOST:
         HOST = "0.0.0.0" if load_settings().get("phone") else "127.0.0.1"
+    ThreadingHTTPServer.daemon_threads = True     # 열어 둔 알림 연결(/api/events)이 종료를 붙잡지 않게
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()

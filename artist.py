@@ -44,7 +44,16 @@ BG = ("Top-down three-quarter view game map of a cozy, cute fantasy RPG village 
 _SEEDED = False
 
 
+_ART_LOCK = __import__("threading").Lock()
+
+
 def art_dir():
+    # 여러 일이 한꺼번에 부르면 같은 폴더를 두 번 만들다 FileExistsError 가 났다 (다른 마을 제보, 11-29) → 잠금 + 있으면 넘어감
+    with _ART_LOCK:
+        return _art_dir()
+
+
+def _art_dir():
     global _SEEDED
     d = os.path.join(DATA, "art")
     if os.path.isdir(d) and not _SEEDED and WEB_ART and os.path.isdir(WEB_ART):
@@ -53,7 +62,10 @@ def art_dir():
         for name in os.listdir(WEB_ART):
             s_, t = os.path.join(WEB_ART, name), os.path.join(d, name)
             if os.path.isdir(s_) and os.path.isfile(os.path.join(s_, "idle.png")) and not os.path.exists(t):
-                shutil.copytree(s_, t)
+                try:
+                    shutil.copytree(s_, t, dirs_exist_ok=True)
+                except OSError:
+                    pass
         ws, ds = os.path.join(WEB_ART, "scales.json"), os.path.join(d, "scales.json")
         if os.path.isfile(ws):
             cur = _jread(ds, {}) if os.path.exists(ds) else {}

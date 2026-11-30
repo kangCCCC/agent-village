@@ -88,7 +88,7 @@ export const register: Register = on => {
               const txt = String(r.text ?? '')
               if (r.deny !== undefined) receipt = { ok: false, error: `거절됨: ${r.deny}` }
               else if (r.isError || /skipp|not archived|declin|denied|refus|cancel/i.test(txt)) receipt = { ok: false, error: txt.slice(0, 500) }
-              else receipt = { ok: true, detail: txt.slice(0, 500), ...(stopNote ? { stop: stopNote } : {}) }
+              else receipt = { ok: true, detail: txt.slice(0, 500) }   // (11-30) 여기엔 stopNote 가 없다 — 있으면 보관·삭제가 되고도 「우체부 오류」로 적혔다
             } else if (o.kind === 'rename') {
               // 우클릭 「이름 바꾸기」: 세션 제목을 바꾼다. 사장님이 직접 지은 제목이면 클로드 앱이 승인을 물을 수 있다
               const r: any = await $.tool.call({
@@ -140,8 +140,31 @@ export const register: Register = on => {
         busy = false
       }
     }
+    // 배달 주기: 마을 ⚙ 설정 「마을 빠르기」(11-30) — 느긋하게 3초 · 보통 2초 · 빠르게 0.5초. 0.5초마다 깨어 주기가 됐을 때만 배달한다
+    let lastPump = 0
+    let every = 2000
+    let everyAt = 0
+    const pumpEvery = async (): Promise<number> => {
+      const t = await $.clock.now()
+      if (t - everyAt > 5000) {          // 설정 파일은 5초에 한 번만 읽는다
+        everyAt = t
+        try {
+          const sp = String(JSON.parse(String(await $.fs.read(`${DIR}/settings.json`))).speed ?? 'normal')
+          every = sp === 'fast' ? 500 : sp === 'slow' ? 3000 : 2000
+        } catch { every = 2000 }
+      }
+      return every
+    }
     // 앱이 우체부가 살아 있는지 알 수 있게 심장 박동을 남긴다
-    $.clock.every(2000, () => { void pump() })
+    $.clock.every(500, () => {
+      void (async () => {
+        const iv = await pumpEvery()
+        const t = await $.clock.now()
+        if (t - lastPump < iv - 50) return
+        lastPump = t
+        await pump()
+      })()
+    })
     $.clock.every(5000, () => { void beat($) })
     $.clock.every(10000, () => { void (async () => { if (await isPostman($)) await $.fs.write(`${DIR}/heartbeat.json`, JSON.stringify({ at: await $.clock.now(), self: await $.session.id() })) })() })
     // 요금제 사용량(주간 한도 % 등)을 1분마다 남겨 마을 오른쪽 위에 보인다. 읽기만 하는 도구다
