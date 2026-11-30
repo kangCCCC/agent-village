@@ -854,7 +854,7 @@ function renderPanel(){
   const H=HIST[a.id], key=m=>(m.at||'')+'|'+m.who+'|'+(m.text||'').slice(0,60);
   let recent=a.recent||[];
   if(H){const seen=new Set(H.list.map(key));recent=H.list.concat(recent.filter(m=>!seen.has(key(m))))}
-  const moreBtn=(H?H.more:recent.length>=16)?`<button class="histmore" data-hist="1">${H&&H.busy?'불러오는 중…':'⬆ 이전 대화 더 보기'}</button>`:'';
+  const moreBtn=(H?H.more:(recent.length>=16||a.hasHistory))?`<button class="histmore" data-hist="1">${H&&H.busy?'불러오는 중…':'⬆ 이전 대화 더 보기'}</button>`:'';
   const html=moreBtn+(recent.map(m=>m.who==='file'?fileChips(m.files):`<div class="msg ${m.who}">${m.who==='boss'?esc(bossText(m.text)):linkText(m.text)}</div>`).join('')||
       `<div style="opacity:.6">${a.inside||a.visiting?'아직 대화가 없어요':'마을 밖 주민은 대화를 불러오지 않아요. 마을로 들이면 보입니다.'}</div>`)+
     mine.map((o,i)=>`<div class="msg boss ${o.state==='sent'?'':'sending'}">${esc(o.text)}<span class="st">${esc(o.note)}${o.state==='sent'?` <b class="sentx" data-sentx="${i}" title="이 표시 지우기 (메시지는 이미 전해졌어요)">✕</b>`:''}</span></div>`).join('')+

@@ -707,6 +707,7 @@ def collect():
             a["mailWait"] = waits[a["id"]]      # 지시가 줄 서 있음: 하던 일 끝나면 읽는다
         a.pop("turnIds", None)       # 요약 판정에만 쓰고 화면에는 안 보낸다
         a["board"] = str(boards.get(a["id"], "") or "")   # 「📋 현황판 열기」 주소 (11-30)
+        a["hasHistory"] = a["id"] in JPATH      # 기록 파일이 있으면 「⬆ 이전 대화 더 보기」를 띄운다 (11-30 관리소처럼 도구만 많이 쓴 세션은 끝 기록이 16개가 안 돼 버튼이 안 떴다)
     return agents
 
 
