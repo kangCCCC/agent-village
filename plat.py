@@ -25,8 +25,41 @@ def _extra_dirs():
             else:
                 d += [os.path.join(v, "Git", "cmd"), os.path.join(v, "GitHub CLI"), os.path.join(v, "nodejs")]
     else:
-        d += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+        d += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin",
+              os.path.join(HOME, ".npm-global", "bin"), os.path.join(HOME, ".bun", "bin"),
+              os.path.join(HOME, ".volta", "bin"), os.path.join(HOME, ".antigravity", "bin"),
+              os.path.join(HOME, "bin")]
+        # nvm 으로 깐 node 의 전역 명령 (버전마다 폴더가 다르다)
+        import glob as _g
+        d += sorted(_g.glob(os.path.join(HOME, ".nvm", "versions", "node", "*", "bin")), reverse=True)
     return d
+
+
+_SHELL_HITS = {}
+
+
+def _shell_which(name):
+    """맥·리눅스: 터미널(로그인 셸)이 아는 PATH 로 찾아 본다.
+    Dock·Finder 로 켠 앱은 터미널의 PATH 를 못 받아서, 터미널에선 되는 명령을 '없다'고 하던 문제를 막는다."""
+    if IS_WIN or not name.replace("-", "").replace("_", "").isalnum():
+        return None
+    if name in _SHELL_HITS:
+        return _SHELL_HITS[name]
+    hit = None
+    sh = os.environ.get("SHELL") or ("/bin/zsh" if IS_MAC else "/bin/bash")
+    try:
+        r = subprocess.run([sh, "-lic", f"command -v {name}"], capture_output=True, text=True, timeout=8,
+                           stdin=subprocess.DEVNULL)
+        for line in reversed(r.stdout.strip().splitlines()):
+            line = line.strip()
+            if os.path.isabs(line) and os.path.isfile(line) and os.access(line, os.X_OK):
+                hit = line
+                break
+    except Exception:
+        pass
+    if hit:
+        _SHELL_HITS[name] = hit
+    return hit
 
 
 def tool_path():
@@ -46,7 +79,7 @@ def tool_env(**extra):
 
 def find_exe(name):
     """실행 파일의 온전한 경로. 못 찾으면 이름 그대로 (그러면 실행할 때 '없음' 오류가 난다)."""
-    hit = shutil.which(name, path=tool_path())
+    hit = shutil.which(name, path=tool_path()) or _shell_which(name)
     if hit or not (IS_WIN and name == "claude"):
         return hit or name
     # 윈도우에 데스크톱 앱만 있으면 claude 명령이 PATH 에 없다 → 앱이 들고 있는 claude.exe 를 찾아 본다

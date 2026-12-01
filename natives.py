@@ -100,10 +100,27 @@ def talk_note(me, engine="claude"):
             "  답은 그 주민이 같은 방법으로 당신에게 보내 줍니다(다음 지시로 들어옴). 답을 기다리며 멈춰 있지 말고 할 일을 끝내세요.\n")
 
 
-def available(engine):
-    """이 맥에 그 엔진 명령이 깔려 있는지."""
-    exe = {"claude": CLAUDE, "codex": CODEX, "gemini": AGY}.get(engine, "")
+def _ok(exe):
     return bool(exe) and os.path.isabs(exe) and os.path.exists(exe)
+
+
+def available(engine):
+    """이 맥에 그 엔진 명령이 깔려 있는지.
+    마을을 켠 뒤에 깔았거나 옮겼으면 처음 찾은 값이 낡았을 수 있어서, 없으면 그 자리에서 다시 찾는다."""
+    global CLAUDE, CODEX, AGY
+    names = {"claude": "claude", "codex": "codex", "gemini": "agy"}
+    if engine not in names:
+        return False
+    exe = {"claude": CLAUDE, "codex": CODEX, "gemini": AGY}[engine]
+    if not _ok(exe):
+        exe = plat.find_exe(names[engine])
+        if engine == "claude":
+            CLAUDE = exe
+        elif engine == "codex":
+            CODEX = exe
+        else:
+            AGY = exe
+    return _ok(exe)
 
 
 def chat_path(nid):
@@ -189,6 +206,7 @@ def _noopt(t):
 
 def _args(nid, rec, text, lead_title_of):
     eng = rec.get("engine") or "claude"
+    available(eng)   # 켠 뒤에 깐 명령도 잡도록 경로를 새로 고친다
     first = not rec.get("started")
     if eng == "codex":
         msg = text if rec.get("thread") else _system_prompt(nid, rec, lead_title_of(rec.get("parent"))) + "\n\n---\n" + text
