@@ -457,6 +457,28 @@
   .pside .trow .tk{font-size:12px;font-weight:bold;opacity:.7}
   .pside .trow .tv small{opacity:.6}
   .pside .trow .chip{margin:2px 3px 2px 0}
+  /* ---- 대화창 왼쪽 「🧩 앱」 줄 (12-02): 주민마다 관리앱·게시판 아이콘, 누르면 오른쪽(대화 자리)이나 전체 화면 ---- */
+  .pside .papps{margin:0 14px 12px;padding:10px;border:1.5px solid #e2cfa9;border-radius:10px;background:#fffaf0}
+  .pside .papps .th{font-size:11.5px;font-weight:bold;opacity:.75;margin:0 0 8px}
+  .pside .papps .th small{font-weight:normal;opacity:.8}
+  .pside .agrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(62px,1fr));gap:8px}
+  .pside .aico{display:flex;flex-direction:column;align-items:center;gap:3px;margin:0;padding:8px 2px 6px;border:2px solid var(--line);border-radius:12px;
+       background:#fff;box-shadow:0 2px 0 var(--line);cursor:pointer;font:inherit;min-width:0}
+  .pside .aico:hover{background:#ffe7a8}
+  .pside .aico.on{background:#ffd76a}
+  .pside .aico .ae{font-size:24px;line-height:1}
+  .pside .aico .an{font-size:11px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pside .aico.add{border-style:dashed;box-shadow:none;opacity:.7}
+  #appView{display:none;position:absolute;inset:0;z-index:3;flex-direction:column;background:var(--paper)}
+  #appView.open{display:flex}
+  #appView.full{position:fixed;z-index:50}
+  #appView .avbar{display:flex;align-items:center;gap:6px;padding:6px 58px 6px 12px;border-bottom:2px solid var(--line);background:var(--paper2)}
+  #appView.full .avbar{padding-right:12px}
+  #appView .avbar button{margin:0;padding:4px 10px;font-size:12.5px;width:auto}
+  #appView .avname{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #appView .avbody{flex:1;min-height:0;position:relative;background:#fff}
+  #appView .avload{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center;background:var(--paper);font-size:15px;opacity:.85}
+  #appView iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
   .pside .ipath{font-size:11px;opacity:.55;overflow-wrap:anywhere;margin-top:2px}
   #panel .pside .meta{line-height:1.7}
   .pside .tbtns .mini:last-child:nth-child(odd){grid-column:1/-1}
@@ -700,6 +722,7 @@
   <div class="pside">
     <header><div class="phead"><div id="pAva"></div><div><h2 id="pTitle"></h2><div class="meta" id="pMeta"></div></div></div></header>
     <div class="info" id="pInfo"></div>
+    <div class="papps" id="pApps"></div>
     <div class="pfiles" id="pFiles">
       <div class="th">📎 붙일 파일 <span id="attN"></span></div>
       <div id="oAttach"></div>
@@ -710,6 +733,12 @@
   <div class="pmain">
     <button class="close" data-act="closePanel" title="닫기 (Esc)">×</button>
     <div id="log"></div>
+    <div id="appView"><div class="avbar"><b class="avname"></b><span style="flex:1"></span>
+      <button data-av="chat" title="앱을 숨기고 대화로 (앱은 그대로 살아 있어요)">💬 대화로</button>
+      <button data-av="full" title="창 전체로 크게 / 다시 오른쪽만">⛶ 전체 화면</button>
+      <button data-av="reload" title="이 앱 새로고침">⟳</button>
+      <button data-av="out" title="따로 창으로 열기">↗ 새 창</button></div>
+      <div class="avbody"></div></div>
     <div id="order">
       <textarea id="oText" rows="2" placeholder="이 주민에게 시킬 일을 쓰세요 (엔터로 보내기 · 쉬프트+엔터 줄바꿈) · 그림은 붙여넣거나 끌어다 놓기"></textarea>
       <div class="obar">

@@ -115,6 +115,60 @@ def analyze_file(path):
 
 DOC_LINKS = os.path.join(DATA, "doc-links.json")
 BOARD_LINKS = os.path.join(DATA, "board-links.json")   # 주민별 현황판 주소 {세션id: 주소}
+APP_LINKS = os.path.join(DATA, "app-links.json")   # 주민별 앱 아이콘 {세션id: [{name,url,icon}]} (12-02 대화창 왼쪽 앱 줄)
+
+
+_FRAME_OK = {}
+def frame_allowed(url):
+    """넣어 둔 앱 주소만 본다(아무 주소나 대신 찔러 주지 않게). 머리말 X-Frame-Options / frame-ancestors 로 판정, 10분 기억."""
+    import urllib.request
+    links = read_json_nb(APP_LINKS) or {}
+    boards = read_json_nb(BOARD_LINKS) or {}
+    known = {x.get("url") for v in links.values() if isinstance(v, list) for x in v if isinstance(x, dict)} | set(boards.values())
+    if url not in known:
+        return True
+    hit = _FRAME_OK.get(url)
+    if hit and time.time() - hit[1] < 600:
+        return hit[0]
+    ok = True
+    try:
+        # 이동(302)을 따라가지 않고 첫 대답의 머리말을 본다 — 윙은 첫 대답에 막음 표시가 있고, 따라가면 봇 차단(403)에 걸린다
+        class _NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        rq = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh) AgentVillage"})
+        with urllib.request.build_opener(_NoRedirect).open(rq, timeout=6) as r:
+            h = r.headers
+    except Exception as e:
+        h = getattr(e, "headers", None)
+    if h is not None:
+        xfo = (h.get("X-Frame-Options") or "").lower()
+        csp = (h.get("Content-Security-Policy") or "").lower()
+        if "deny" in xfo or "sameorigin" in xfo:
+            ok = False
+        m = re.search(r"frame-ancestors([^;]*)", csp)
+        if m and "*" not in m.group(1).split() and "localhost" not in m.group(1) and "127.0.0.1" not in m.group(1):
+            ok = False
+    _FRAME_OK[url] = (ok, time.time())
+    return ok
+
+
+def app_frame_origins():
+    """대화창 「🧩 앱」(12-02)에 넣은 주소만 화면 안에 띄울 수 있게 보안 규칙(frame-src)에 더한다.
+    아무 곳이나 끼워 넣게 열지 않고, 사장님이 넣은 앱·현황판 주소의 출처(scheme://host:port)만."""
+    seen = []
+    try:
+        links = read_json_nb(APP_LINKS) or {}
+        boards = read_json_nb(BOARD_LINKS) or {}
+        urls = [x.get("url", "") for v in links.values() if isinstance(v, list) for x in v if isinstance(x, dict)]
+        urls += [str(v) for v in boards.values()]
+        for u in urls:
+            m = re.match(r"^(https?://[A-Za-z0-9.\-]+(?::\d+)?)", u or "")
+            if m and m.group(1) not in seen:
+                seen.append(m.group(1))
+    except Exception:
+        pass
+    return "".join(" " + o for o in seen[:60])
 _doc_memo = {"loaded": False, "map": {}}
 
 
@@ -698,6 +752,7 @@ def collect():
             "tokens": tk.summary_for([rec.get("cli")]) if eng == "claude" else None,
         })
     boards = read_json_nb(BOARD_LINKS) or {}
+    applinks = read_json_nb(APP_LINKS) or {}
     try:
         waits = mail_waits({a["id"]: bool(a.get("working")) for a in agents})
     except Exception:
@@ -707,6 +762,7 @@ def collect():
             a["mailWait"] = waits[a["id"]]      # 지시가 줄 서 있음: 하던 일 끝나면 읽는다
         a.pop("turnIds", None)       # 요약 판정에만 쓰고 화면에는 안 보낸다
         a["board"] = str(boards.get(a["id"], "") or "")   # 「📋 현황판 열기」 주소 (11-30)
+        a["apps"] = applinks.get(a["id"]) if isinstance(applinks.get(a["id"]), list) else []   # 대화창 왼쪽 앱 아이콘 (12-02)
         a["hasHistory"] = a["id"] in JPATH      # 기록 파일이 있으면 「⬆ 이전 대화 더 보기」를 띄운다 (11-30 관리소처럼 도구만 많이 쓴 세션은 끝 기록이 16개가 안 돼 버튼이 안 떴다)
     return agents
 
@@ -1439,7 +1495,7 @@ class Handler(SimpleHTTPRequestHandler):
                              "default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; "
                              "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
                              "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; "
-                             "frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; "
+                             f"frame-src https://www.youtube-nocookie.com{app_frame_origins()}; object-src 'none'; base-uri 'none'; "
                              "form-action 'self'; frame-ancestors 'none'")
             self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
@@ -1540,6 +1596,11 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+        if self.path.startswith("/api/frame-check?"):
+            # 대화창 「🧩 앱」(12-02): 그 사이트가 남의 화면에 끼워 넣기를 막는지(윙처럼) 미리 본다 → 막으면 새 창으로
+            import urllib.parse
+            u = (urllib.parse.parse_qs(self.path.split("?", 1)[1]).get("url") or [""])[0]
+            return send_json(self, {"ok": True, "embed": frame_allowed(u)})
         if self.path.startswith("/api/file?"):
             import urllib.parse, mimetypes
             q = urllib.parse.parse_qs(self.path.split("?", 1)[1])
@@ -1781,6 +1842,45 @@ class Handler(SimpleHTTPRequestHandler):
                 return send_json(self, {"ok": True, "on": set_hooks(bool(req.get("on")))})
             except Exception as e:
                 return send_json(self, {"error": str(e)[:300]}, 400)
+        if self.path == "/api/client-log":
+            # 화면(맥 앱 웹뷰)에서 생긴 일을 data/client.log 에 남긴다 — 맥 앱 창은 개발자 도구를 못 열어서 (12-02 현황판 빈 화면 추적)
+            try:
+                n = min(int(self.headers.get("Content-Length", "0")), 4000)
+                req = json.loads(self.rfile.read(n) or b"{}")
+                msg = str(req.get("msg", ""))[:600].replace("\n", " ")
+                ua = "맥앱" if "Safari" not in (self.headers.get("User-Agent") or "") else "브라우저"
+                with open(os.path.join(DATA, "client.log"), "a", encoding="utf-8") as f:
+                    f.write(time.strftime("%m-%d %H:%M:%S") + f" [{ua}] {msg}\n")
+                return send_json(self, {"ok": True})
+            except Exception as e:
+                return send_json(self, {"error": str(e)[:200]}, 400)
+        if self.path == "/api/app-links":
+            # 대화창 왼쪽 「🧩 앱」 줄: 주민마다 앱·게시판 아이콘 여러 개. 목록 통째로 바꾼다 (12-02)
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                req = json.loads(self.rfile.read(n) or b"{}")
+                sid = str(req.get("id", ""))
+                if not valid_id(sid):
+                    return send_json(self, {"error": "세션 id 가 맞지 않습니다"}, 400)
+                apps = []
+                for x in (req.get("apps") or [])[:24]:
+                    url = str((x or {}).get("url", "")).strip()
+                    if not re.match(r"^https?://[^\s]+$", url):
+                        return send_json(self, {"error": "http:// 나 https:// 로 시작하는 주소만 됩니다"}, 400)
+                    apps.append({"name": str(x.get("name") or "").strip()[:30] or "앱",
+                                 "url": url[:500], "icon": str(x.get("icon") or "").strip()[:8] or "🧩"})
+                links = read_json_nb(APP_LINKS) or {}
+                if apps:
+                    links[sid] = apps
+                else:
+                    links.pop(sid, None)
+                tmp = APP_LINKS + ".tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(links, f, ensure_ascii=False, indent=1)
+                os.replace(tmp, APP_LINKS)
+                return send_json(self, {"ok": True, "apps": apps})
+            except Exception as e:
+                return send_json(self, {"error": str(e)[:200]}, 400)
         if self.path == "/api/board-link":
             # 우클릭 「📋 현황판 주소 정하기」: 주민마다 현황판(게시판) 주소 하나. 빈 값이면 지운다
             try:

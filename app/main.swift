@@ -249,9 +249,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 }
             }.resume()
         } else if let sc = url.scheme, ["http", "https"].contains(sc) {
+            // 대화창 「🧩 앱」(12-02) 안의 관리앱이 띄우는 로그인 창(구글·파이어베이스)은 마을 안 작은 창으로 띄운다.
+            // 기본 브라우저로 보내면 로그인 결과가 앱으로 못 돌아온다(window.opener 가 끊김).
+            if action.sourceFrame.isMainFrame == false, let h = url.host?.lowercased(),
+               h == "accounts.google.com" || h.hasSuffix(".firebaseapp.com") || h.hasSuffix(".web.app") || h.hasSuffix(".google.com") {
+                return openLoginPopup(configuration, windowFeatures)
+            }
             NSWorkspace.shared.open(url)
         }
         return nil
+    }
+
+    var popups: [LoginPopup] = []
+    func openLoginPopup(_ cfg: WKWebViewConfiguration, _ f: WKWindowFeatures) -> WKWebView {
+        let w = CGFloat(f.width?.doubleValue ?? 520), h = CGFloat(f.height?.doubleValue ?? 680)
+        let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: max(w, 420), height: max(h, 560)),
+                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        win.title = L("로그인", "Sign in")
+        win.isReleasedWhenClosed = false
+        let v = WKWebView(frame: .zero, configuration: cfg)
+        // 구글은 앱 안 웹뷰 로그인을 막으므로 사파리처럼 보이게 한다
+        v.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        let p = LoginPopup(win: win, web: v) { [weak self] pp in self?.popups.removeAll { $0 === pp } }
+        v.uiDelegate = p
+        win.delegate = p
+        win.contentView = v
+        win.center(); win.makeKeyAndOrderFront(nil)
+        popups.append(p)
+        logLine("로그인 창 띄움")
+        return v
     }
 
     // 「📎 파일 붙이기」를 누르면 맥 파일 고르기 창을 띄운다 (없으면 WKWebView 에서 아무 일도 안 일어난다)
@@ -311,3 +337,12 @@ let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+
+
+// 대화창 앱의 로그인 창 (12-02): 페이지가 window.close() 하거나 사장님이 닫으면 정리한다
+final class LoginPopup: NSObject, WKUIDelegate, NSWindowDelegate {
+    let win: NSWindow; let web: WKWebView; let done: (LoginPopup) -> Void
+    init(win: NSWindow, web: WKWebView, done: @escaping (LoginPopup) -> Void) { self.win = win; self.web = web; self.done = done }
+    func webViewDidClose(_ w: WKWebView) { win.close() }
+    func windowWillClose(_ n: Notification) { web.uiDelegate = nil; done(self) }
+}

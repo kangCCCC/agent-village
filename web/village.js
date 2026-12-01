@@ -807,8 +807,8 @@ function renderOutside(){
 let openId=null;
 function openPanel(id){
   {const g=byId(id);if(g&&g.guest){openGuest(g);return}}
-  {const a0=byId(id);if(a0&&a0.locked){toast('촬영 중에는 이 주민의 대화창을 열 수 없어요');return}}if(openId!==id){attach=[];renderAttach()}openId=id;renderPanel();document.getElementById('panel').classList.add('open')}
-function closePanel(){openId=null;document.getElementById('panel').classList.remove('open')}
+  {const a0=byId(id);if(a0&&a0.locked){toast('촬영 중에는 이 주민의 대화창을 열 수 없어요');return}}if(openId!==id){attach=[];renderAttach();closeApp()}openId=id;renderPanel();document.getElementById('panel').classList.add('open')}
+function closePanel(){closeApp();openId=null;document.getElementById('panel').classList.remove('open')}
 window.closePanel=closePanel;
 function renderPanel(){
   const a=byId(openId);if(!a)return;
@@ -839,7 +839,7 @@ function renderPanel(){
       <div id="pRuns" style="display:none">${a.runs.map(r=>`<div class="run" data-run="${r.id}">${r.needsAction?'❗':'·'} ${ago(r.lastActivityAt)} — ${esc(short(r.needsAction||r.summary||r.title,60))}</div>`).join('')}</div></div>`:'')+
     (a.hiddenRun?`<div class="runs">📅 지난 회차입니다. <button class="mini" id="pRunHead">최근 회차로</button></div>`:'')+
     teamHtml(a)+`<div class="ipath" title="${esc(a.cwd)}">📁 ${esc(a.cwd)}</div>`;
-  bindTeam();
+  bindTeam();renderApps(a);
   const pc=document.getElementById('pClaude');if(pc)pc.onclick=()=>openInClaude(a);
   const rt=document.getElementById('pRunsToggle');if(rt)rt.onclick=()=>{const d=document.getElementById('pRuns');d.style.display=d.style.display==='none'?'block':'none'};
   document.querySelectorAll('#pRuns [data-run]').forEach(r=>r.onclick=()=>openPanel(r.dataset.run));
@@ -875,6 +875,135 @@ function renderPanel(){
   document.getElementById('oNote').textContent=mail.alive
     ?'우체부가 이 세션에 전달합니다. 일하는 중이면 지금 일이 끝난 뒤 이어서 처리합니다.'
     :'우체부가 쉬고 있어 보낼 수 없습니다. 클로드 앱에서 「마을 관리소」 세션이 열려 있어야 합니다.';
+}
+// ---------- 대화창 왼쪽 「🧩 앱」 줄 (12-02 사장님) ----------
+// 주민마다 관리앱·게시판 주소를 아이콘으로 두고, 누르면 대화 자리(오른쪽)에 띄운다. ⛶ 로 창 전체.
+// 앱은 숨겨도 살려 둔다(대화로 갔다 와도 보던 화면 그대로). 현황판 주소(11-30)가 있으면 맨 앞 아이콘으로 보인다.
+const AV={open:false,url:'',full:false};
+addEventListener('error',e=>clog('화면 오류 '+e.message+' @'+(e.filename||'').split('/').pop()+':'+e.lineno));
+function clog(msg){try{fetch('/api/client-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({msg:String(msg)})})}catch(_){}}
+const APP_ICONS=['🧩','📋','📊','🛒','📦','💬','🧾','📈','🗂','🔧','🌐','🎬','📰','⚙️'];
+function appsOf(a){const l=(a.apps||[]).map(x=>({...x}));if(a.board&&!l.some(x=>x.url===a.board))l.unshift({name:'현황판',url:a.board,icon:'📋',board:1});return l}
+function renderApps(a){
+  const box=document.getElementById('pApps');if(!box||!a)return;
+  const l=appsOf(a), key=a.id+'|'+JSON.stringify(l)+'|'+(AV.open?AV.url:'');
+  if(box._key===key)return;box._key=key;
+  box.innerHTML=`<div class="th">🧩 앱 <small>· 누르면 오른쪽에 · 우클릭 고치기</small></div><div class="agrid">`+
+    l.map((x,i)=>`<button class="aico${AV.open&&AV.url===x.url?' on':''}" data-app="${i}" title="${esc(x.name)}&#10;${esc(x.url)}"><span class="ae">${esc(x.icon||'🧩')}</span><span class="an">${esc(x.name)}</span></button>`).join('')+
+    `<button class="aico add" data-app="add" title="이 주민이 쓰는 앱·게시판 주소 넣기"><span class="ae">＋</span><span class="an">앱 넣기</span></button></div>`;
+  box.querySelectorAll('[data-app]').forEach(b=>{
+    const i=b.dataset.app;
+    b.onclick=e=>{e.stopPropagation();if(i==='add')showAppEdit(a.id,-1,e);else openApp(l[+i])};
+    if(i!=='add')b.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();showAppEdit(a.id,+i,e)};
+  });
+}
+// 끼워 넣기를 막는 사이트(쇼핑몰 판매자 센터 등)는 새 창으로 연다 (12-02)
+const FRAME_OK={};
+async function openApp(x){
+  if(!x)return;
+  if(FRAME_OK[x.url]===undefined){try{FRAME_OK[x.url]=(await (await fetch('/api/frame-check?url='+encodeURIComponent(x.url))).json()).embed!==false}catch(_){FRAME_OK[x.url]=true}}
+  if(!FRAME_OK[x.url]){window.open(x.url,'_blank');toast(`${x.name}은(는) 마을 안에 띄울 수 없는 사이트라 새 창으로 열었어요`);return}
+  const v=document.getElementById('appView'), body=v.querySelector('.avbody');
+  let f=[...body.querySelectorAll('iframe')].find(i=>i.dataset.url===x.url);
+  if(!f){
+    f=document.createElement('iframe');f.dataset.url=x.url;f.src=x.url;
+    f.setAttribute('allow','clipboard-read; clipboard-write; fullscreen');
+    f.addEventListener('load',()=>{f.dataset.loaded='1';appLoading()});
+    setTimeout(()=>{if(!f.dataset.loaded){f.dataset.slow='1';appLoading()}},15000);
+    body.append(f);
+    const all=[...body.querySelectorAll('iframe')];if(all.length>6)all[0].remove();   // 너무 많이 살려 두지 않게
+  }
+  body.querySelectorAll('iframe').forEach(i=>i.style.display=i===f?'block':'none');
+  AV.open=true;AV.url=x.url;appLoading();
+  v.querySelector('.avname').textContent=(x.icon||'🧩')+' '+x.name;
+  v.classList.add('open');
+  const a=byId(openId);if(a)renderApps(a);
+}
+// 처음 여는 앱은 몇 초 하얗게 비어 보여서 "안 나온다"로 보였다(12-02) → 다 뜰 때까지 안내를 덮는다
+function appLoading(){
+  const body=document.querySelector('#appView .avbody');if(!body)return;
+  const f=[...body.querySelectorAll('iframe')].find(i=>i.dataset.url===AV.url);
+  let c=body.querySelector('.avload');
+  if(!f||f.dataset.loaded){if(c)c.remove();return}
+  if(!c){c=document.createElement('div');c.className='avload';body.append(c)}
+  c.innerHTML=f.dataset.slow?'⏳ 오래 걸려요… 위의 ⟳ 로 다시 불러오거나 ↗ 새 창으로 열어 보세요':'⏳ 불러오는 중… 처음엔 몇 초 걸려요';
+}
+function closeApp(){
+  const v=document.getElementById('appView');if(!v)return;
+  AV.open=false;setAppFull(false);v.classList.remove('open');
+  const a=byId(openId);if(a)renderApps(a);
+}
+function setAppFull(on){
+  AV.full=!!on;const v=document.getElementById('appView');v.classList.toggle('full',AV.full);
+  v.querySelector('[data-av="full"]').textContent=AV.full?'◱ 오른쪽만':'⛶ 전체 화면';
+}
+document.getElementById('appView').addEventListener('click',e=>{
+  const k=e.target.closest('[data-av]')?.dataset.av;if(!k)return;
+  if(k==='chat')closeApp();
+  if(k==='full')setAppFull(!AV.full);
+  if(k==='reload'){const f=[...document.querySelectorAll('#appView iframe')].find(i=>i.dataset.url===AV.url);if(f){delete f.dataset.loaded;delete f.dataset.slow;f.src=AV.url;appLoading()}}
+  if(k==='out')window.open(AV.url,'_blank');
+});
+// Esc: 전체 화면이면 먼저 오른쪽만으로, 앱이 떠 있으면 대화로 (대화창은 안 닫는다)
+addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||!AV.open||menu.style.display==='block')return;
+  e.stopImmediatePropagation();if(AV.full)setAppFull(false);else closeApp();
+},true);
+// 새로 넣은 앱 주소는 화면 보안 규칙(frame-src)에 다음 새로고침부터 들어간다 → 막히면 한 번만 저절로 새로고침하고 그 앱을 다시 연다
+document.addEventListener('securitypolicyviolation',e=>{
+  clog('보안규칙 막힘 '+(e.effectiveDirective||e.violatedDirective)+' '+e.blockedURI);
+  if(!/^frame-src/.test(e.effectiveDirective||e.violatedDirective||'')||!AV.open)return;
+  let tried=null;try{tried=sessionStorage.getItem('vcAppRetry')}catch(_){}
+  if(tried===AV.url){toast('이 앱은 마을 안에 띄울 수 없어요 · ↗ 새 창으로 여세요');return}
+  try{sessionStorage.setItem('vcAppRetry',AV.url);sessionStorage.setItem('vcAppReopen',JSON.stringify({id:openId,url:AV.url}))}catch(_){return}
+  location.reload();
+});
+{let re=null;try{re=JSON.parse(sessionStorage.getItem('vcAppReopen')||'null');sessionStorage.removeItem('vcAppReopen')}catch(_){}
+  if(re){let n=0;const t=setInterval(()=>{const a=byId(re.id);if(a||++n>40){clearInterval(t);if(a){openPanel(a.id);openApp(appsOf(a).find(x=>x.url===re.url))}}},250);
+    setTimeout(()=>{try{sessionStorage.removeItem('vcAppRetry')}catch(_){}},15000)}}
+function showAppEdit(id,idx,ev){
+  const a=byId(id);if(!a)return;
+  const l=appsOf(a), x=idx>=0?l[idx]:{name:'',url:'',icon:'🧩'};
+  const ip='width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:6px 8px;border:2px solid var(--line);border-radius:6px;margin:2px 0 4px';
+  menu.innerHTML=`<div class="mhd">${idx>=0?'앱 고치기':'앱 넣기'} <small style="opacity:.6">· ${esc(short(a.title,16))}</small></div>`+
+    `<div style="display:flex;flex-wrap:wrap;gap:2px;padding:0 2px 4px;max-width:300px">${APP_ICONS.map(c=>`<span class="mchip${c===x.icon?' on':''}" data-ico="${c}" style="font-size:16px;cursor:pointer">${c}</span>`).join('')}</div>`+
+    `<input id="apIcon" maxlength="8" placeholder="아이콘(이모지)" style="${ip};width:90px">`+
+    `<input id="apName" maxlength="30" placeholder="이름 (예: 관리앱)" style="${ip};min-width:280px">`+
+    `<input id="apUrl" maxlength="500" placeholder="https://…" style="${ip}">`+
+    `<div id="apNote" style="font-size:12px;opacity:.7;padding:0 4px 4px"></div>`+
+    `<button data-act="ok">✔ ${idx>=0?'고치기':'넣기'}</button>`+(idx>=0?`<button data-act="del">🗑 이 아이콘 빼기</button>`:'')+`<button data-act="cancel">취소</button>`;
+  menu.style.display='block';
+  menu.style.left=Math.max(6,Math.min(ev.clientX,innerWidth-menu.offsetWidth-6))+'px';
+  menu.style.top=Math.max(6,Math.min(ev.clientY,innerHeight-menu.offsetHeight-6))+'px';
+  const $=i=>document.getElementById(i), note=$('apNote');
+  $('apIcon').value=x.icon||'🧩';$('apName').value=x.name||'';$('apUrl').value=x.url||'';(idx>=0?$('apName'):$('apUrl')).focus();
+  const save=async list=>{
+    // 현황판 아이콘(11-30 주소)을 고치거나 뺐으면 현황판 주소는 비우고 앱 목록으로만 둔다
+    const fromBoard=list.some(y=>y.board)!==l.some(y=>y.board);
+    const apps=list.filter(y=>!y.board).map(({name,url,icon})=>({name,url,icon}));
+    const r=await mbPost('/api/app-links',{id,apps});
+    if(!r.ok){note.textContent='못 했어요: '+(r.error||'');return false}
+    a.apps=r.apps||apps;
+    if(fromBoard&&a.board){await mbPost('/api/board-link',{id,url:''});a.board=''}   // 현황판 아이콘을 고치거나 빼면 앱 목록으로 옮긴다
+    renderApps(a);hideMenu();return true;
+  };
+  const go=async()=>{
+    const url=$('apUrl').value.trim();
+    if(!/^https?:\/\/\S+$/.test(url)){note.textContent='http:// 나 https:// 로 시작하는 주소를 넣어 주세요';return}
+    const y={name:$('apName').value.trim()||'앱',url,icon:$('apIcon').value.trim()||'🧩'};
+    const list=l.slice();if(idx>=0)list[idx]=y;else list.push(y);
+    if(await save(list))toast(idx>=0?'🧩 앱을 고쳤어요':'🧩 앱을 넣었어요 · 눌러서 열어 보세요');
+  };
+  menu.querySelectorAll('input').forEach(i=>i.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'&&!e.isComposing){e.preventDefault();go()}if(e.key==='Escape')hideMenu()}));
+  menu.onclick=async e=>{
+    e.stopPropagation();
+    const c=e.target.dataset.ico;if(c){$('apIcon').value=c;menu.querySelectorAll('[data-ico]').forEach(s=>s.classList.toggle('on',s.dataset.ico===c));return}
+    const k=e.target.dataset.act;
+    if(k==='ok')go();
+    if(k==='cancel')hideMenu();
+    if(k==='del'){const gone=l[idx];
+      if(await save(l.filter((_,i)=>i!==idx)))toast('아이콘을 뺐어요');if(AV.open&&AV.url===gone.url)closeApp()}
+  };
 }
 function ago(ms){if(!ms)return'';const m=Math.round((Date.now()-ms)/60000);return m<1?'방금':m<60?m+'분 전':m<1440?Math.round(m/60)+'시간 전':Math.round(m/1440)+'일 전'}
 
