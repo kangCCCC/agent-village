@@ -1194,10 +1194,19 @@ async function pollMailbox(){
   const b=document.getElementById('hudPost');if(b)b.textContent=mailbox.unread?'📮'+mailbox.unread:'';
   const mb=document.getElementById('mbBtn');if(mb)mb.style.display=mailbox.enabled?'':'none';
   const n=document.getElementById('mbN');if(n)n.textContent=mailbox.unread||'';
-  if(mbOpen)renderMailbox();
+  if(mbOpen)renderMailboxSoft();
   setTimeout(pollMailbox,15000);
 }
-let mbOpen=false, mbTab='to-claude', mbReply='';
+let mbOpen=false, mbTab='to-claude', mbReply='', mbPending=false;
+// 고르는 중(전해 주기 목록을 열었거나 글을 쓰는 중)에는 다시 그리지 않는다.
+// 12-01 제보: 15초마다 통째로 다시 그려서 「세션에게 전해 주기」를 고르다 자꾸 초기화됐다.
+function mbBusy(){
+  const box=document.getElementById('mailbox');if(!box)return false;
+  const ae=document.activeElement;
+  if(ae&&box.contains(ae)&&/^(SELECT|INPUT|TEXTAREA)$/.test(ae.tagName))return true;
+  return [...box.querySelectorAll('select')].some(x=>x.value);
+}
+function renderMailboxSoft(){if(mbBusy()){mbPending=true;return}mbPending=false;renderMailbox()}
 function openMailbox(){mbOpen=true;document.getElementById('mailbox').style.display='flex';renderMailbox()}
 function closeMailbox(){mbOpen=false;document.getElementById('mailbox').style.display='none'}
 window.openMailbox=openMailbox;window.closeMailbox=closeMailbox;
@@ -1234,6 +1243,8 @@ function renderMailbox(){
       <input id="mbSubj" placeholder="제목" value="${esc(draft.s)}"><textarea id="mbBody" placeholder="피클에게 할 말 (⌘+엔터로 보내기)">${esc(draft.b)}</textarea>
       <div class="cbtn"><span class="mbnote" style="flex:1;font-size:12px;opacity:.7;align-self:center">비밀번호·카드번호·고객 개인정보는 쓰지 마세요 (깃 저장소에 그대로 남습니다)</span><button id="mbSend">보내기</button></div></div></div>`;
   box.querySelector('.mblist').scrollTop=sc;
+  // 고르다 말고 빠져나가면 미뤄 둔 새로 그리기를 한다
+  box.querySelectorAll('select').forEach(x=>x.addEventListener('blur',()=>setTimeout(()=>{if(mbPending&&mbOpen)renderMailboxSoft()},300)));
   box.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{mbTab=b.dataset.tab;renderMailbox()});
   box.querySelectorAll('[data-nbread]').forEach(b=>b.onclick=async()=>{b.disabled=true;await mbPost('/api/neighbor/act',{id:b.dataset.nbread,act:'read'});NB=await (await fetch('/api/neighbor')).json();renderMailbox()});
   box.querySelectorAll('[data-nbopen]').forEach(b=>b.onclick=()=>{closeMailbox();openNeighbor()});
@@ -2022,7 +2033,7 @@ window.recState=function(st,msg){
 let NB={enabled:false,inbox:[],peers:[],unread:0,share:[]};
 async function pollNeighbor(){
   try{NB=await (await fetch('/api/neighbor')).json();const b=document.getElementById('nbN');if(b)b.textContent=NB.unread?NB.unread:'';
-    if(nbOpen)renderNeighbor();if(mbOpen&&mbTab==='neighbor')renderMailbox()}catch(e){}
+    if(nbOpen)renderNeighbor();if(mbOpen&&mbTab==='neighbor')renderMailboxSoft()}catch(e){}
   setTimeout(pollNeighbor,NB.enabled?20000:60000);
 }
 setTimeout(pollNeighbor,3000);
