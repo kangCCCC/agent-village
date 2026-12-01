@@ -268,7 +268,9 @@ def status():
                     + [{"login": x["target"], "state": x.get("state"), "at": x.get("at"), "callThem": x.get("callThem"), "error": x.get("error")}
                        for x in c.get("codeOut") or []],
         "ilchons": [p for p in nb.peers() if p.get("trust") == "ilchon"],
+        "relayCalls": dict(rl.CALLS),
         "shareIlchonIds": bool(c.get("shareIlchonIds")),
+        "fofOpen": fof_open(),
         # 마을 파일이 망가졌거나 아직 안 올라온 일촌 — 화면에 카드가 안 떠도 끊을 수 있게 (11-26 3차 검수)
         "broken": [{"repo": L["repo"], "callThem": str(L.get("callThem") or "")[:40], "peerCode": str(L.get("peerCode") or "")[:20],
                     "peerLogin": str(L.get("peerLogin") or "")[:60]}
@@ -887,15 +889,34 @@ def _home_payload():
     share = nb.shared_ids()
     cast = CAST() or {}
     res, imgs = [], {}
-    for i, sid in enumerate(sorted(share)):
+    def _idle(sid):
         key = cast.get(sid)
-        idle = os.path.join(ART_DIR(), str(key or ""), "idle.png") if key and re.fullmatch(r"[\w\-]+", str(key)) else ""
+        p = os.path.join(ART_DIR(), str(key or ""), "idle.png") if key and re.fullmatch(r"[\w\-]+", str(key)) else ""
+        return p if p and os.path.isfile(p) else ""
+    for i, sid in enumerate(sorted(share)):
+        idle = _idle(sid)
         title = next((a.get("title") for a in (STATE.get("agents") or []) if a.get("id") == sid), "") or "주민"
         item = {"title": _clean(title, 40)}
-        if idle and os.path.isfile(idle):
+        if idle:
             item["img"] = f"r_{i}.png"
             imgs[item["img"]] = idle
         res.append(item)
+    # 공개 안 한 주민도 스킨(그림)만 보인다 — 이름은 가린다 (12-02 사장님: 「이름만 가리고 스킨은 보여줘도 되지 않나」)
+    # 마을 안에 있고 스킨이 있는 주민만. 세션 이름·id 는 안 실린다
+    n = len(res)
+    for a in STATE.get("agents") or []:
+        if len(res) >= 12:      # 일촌마다 그림이 따로 올라가 우편함 서버 횟수를 먹으니 12명까지 (12-02 무료 한도)
+            break
+        sid = a.get("id")
+        if sid in share or not a.get("inside") or a.get("hiddenRun") or a.get("guest"):
+            continue
+        idle = _idle(sid)
+        if not idle:
+            continue
+        item = {"title": "", "img": f"r_{n}.png"}
+        imgs[item["img"]] = idle
+        res.append(item)
+        n += 1
     if pr.get("minime"):
         mp = os.path.join(ART_DIR(), pr["minime"], "idle.png")
         if os.path.isfile(mp):
@@ -913,7 +934,8 @@ def _home_payload():
             "intro": conf().get("intro", ""), "mood": pr.get("mood", ""), "line": pr.get("line", ""),
             "skin": pr.get("skin", "sky"), "bgm": pr.get("bgm", "") if pr.get("bgmId") else "", "bgmId": pr.get("bgmId", ""),
             "minime": "minime.png" if "minime.png" in imgs else "",
-            "residents": res, "ilchons": ilchons, "bg": "bg.jpg" if _bg_source() else ""}
+            "residents": res, "ilchons": ilchons, "bg": "bg.jpg" if _bg_source() else "",
+            "fofOpen": fof_open(), "fof": _fof_list()}
     pub = {"guestbook": [g for g in gb if not g["secret"]][:150], "pyeong": py, "comments": cm}
     return home, imgs, posts, pub
 
@@ -927,7 +949,7 @@ def publish_home(L):
     src = _bg_source()
     if _mini_link(L):
         # 일촌에게는 이름·한마디·주민 그림·방명록만
-        home = {k: home.get(k) for k in ("vid", "name", "owner", "mood", "line", "residents")}
+        home = {k: home.get(k) for k in ("vid", "name", "owner", "mood", "line", "residents", "fofOpen", "fof")}
         home.update(mini=True, ilchons=[], intro="", skin="sky", minime="", bg="", bgm="", bgmId="")
         imgs = {k: v for k, v in imgs.items() if k.startswith("r_")}
         home["residents"] = [{"img": r["img"], "title": ""} if r.get("img") else {"title": ""} for r in home.get("residents") or []]   # 세션 이름은 안 보낸다
@@ -1038,10 +1060,9 @@ def home(vid):
         h, imgs, _posts_pub, _pub = _home_payload()
         h["bgUrl"] = _url("me", "bg") if h["bg"] else ""
         h["minimeUrl"] = f"/art/{pr['minime']}/idle.png" if h["minime"] else ""
-        cast = CAST() or {}
-        share = sorted(nb.shared_ids())
-        for i, r in enumerate(h["residents"]):
-            r["url"] = f"/art/{cast.get(share[i])}/idle.png" if r.get("img") else ""
+        for r in h["residents"]:
+            src = imgs.get(r.get("img") or "")
+            r["url"] = f"/art/{os.path.basename(os.path.dirname(src))}/idle.png" if src else ""
         h["bgmLink"] = f"https://music.youtube.com/watch?v={h['bgmId']}" if h.get("bgmId") else ""
         h["posts"] = [{**p, "url": _url("me", "photo-" + p["img"]) if p.get("img") else ""} for p in reversed(_posts())]
         gb, py, cm = _gather_mine()
@@ -1111,6 +1132,8 @@ def home(vid):
         h["guestbook"] = sorted(gb.values(), key=lambda x: -x["at"])
         h["pyeong"] = sorted(py.values(), key=lambda x: -x["at"])
         h["comments"] = cm
+        h["fof"] = [{"name": _clean(x.get("name"), 30), "code": x.get("code")} for x in (raw.get("fof") or [])[:40]
+                    if isinstance(x, dict) and rl.CODE_RE.match(str(x.get("code") or ""))] if raw.get("fofOpen") is True else []
         if _mini_link(L):
             # 일촌 최소판: 이름·한마디·주민 그림·방명록만 보여 준다
             h.update(mini=True, intro="", bgm="", bgmId="", bgmLink="", minimeUrl="", bgUrl="", ilchons=[], posts=[],
@@ -1302,6 +1325,45 @@ def guestbook_delete(gid):
     if not hit:
         raise ValueError("그 방명록이 없습니다")
     return {"ok": True}
+
+
+def fof_open():
+    """「이웃 소개」 동의 (12-02 사장님: 이웃들끼리도 서로 맺게). 켜져 있으면(기본)
+    ① 내 일촌들이 내 홈에서 「나와 이웃 소개에 동의한 다른 일촌」을 보고 신청할 수 있고 ② 나도 그 명단에 오른다.
+    동의한 사람끼리만 서로 보인다 — 끄면 나는 남의 명단에서 빠지고 내 명단도 안 보낸다."""
+    return bool(conf().get("fofOpen", True))
+
+
+def set_fof(on):
+    c = conf()
+    c["fofOpen"] = bool(on)
+    save_conf(c)
+    return {"ok": True}
+
+
+def _peer_raw_home(vid):
+    ds = _home_dirs(vid)
+    if not ds:
+        return {}
+    L, d = max(ds, key=lambda x: _jread(os.path.join(x[1], "home.json"), {}).get("updated", 0))
+    return _jread(os.path.join(d, "home.json"), {}) or {}
+
+
+def _fof_list():
+    """내 홈에 실을 「이웃 소개」 명단: 일촌 코드로 이은 일촌 중, 그 사람 홈에 동의(fofOpen)가 켜진 사람만. 마을 id 는 안 싣는다."""
+    if not fof_open():
+        return []
+    out = []
+    for p in nb.peers():
+        code = str(p.get("peerCode") or "")
+        if p.get("trust") != "ilchon" or not rl.CODE_RE.match(code):
+            continue
+        if _peer_raw_home(p.get("id")).get("fofOpen") is not True:
+            continue
+        out.append({"name": _clean(p.get("name"), 30), "code": code})
+        if len(out) >= 40:
+            break
+    return out
 
 
 def share_ids(on):
@@ -1559,13 +1621,18 @@ def board_avatar(name):
 
 
 # ---------------------------------------------------------------- 일꾼
+CODE_POLL_GAP = 86400      # 12-02 사장님: 안 친한 이웃은 하루 한 번
+
+
 def worker():
     while True:
         if not feature_on():
             time.sleep(15)
             continue
         try:
-            if rl.enabled():
+            # 코드 우편함(신청·답장)도 우편함 서버 횟수라 1시간마다 (12-02). 「🏠 일촌」 창의 새로고침은 바로 본다
+            if rl.enabled() and time.time() - STATE.get("codePolledAt", 0) >= CODE_POLL_GAP:
+                STATE["codePolledAt"] = time.time()
                 try:
                     poll_code()
                 except Exception as e:

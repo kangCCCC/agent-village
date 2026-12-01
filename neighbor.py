@@ -396,7 +396,33 @@ ILCHON_ON = lambda: True          # server.py 가 설정(ilchonOn)과 잇는다
 _MAILQ = {}
 
 
-def sync(agents=None, on_character=None, on_background=None):
+_RELAY_LAST, _RELAY_SENT = {}, {}
+RELAY_GAP, RELAY_GAP_FAST, RELAY_GAP_REPLY, CLOSE_GAP = 86400, 60, 120, 300   # 12-02 사장님: 일촌(안 친한 이웃)은 하루 한 번 — 「일일 방명록」
+
+
+def relay_gap(L):
+    if L.get("fast"):
+        return RELAY_GAP_FAST
+    if L.get("trust") == "close" or L.get("transport") != "relay":
+        return CLOSE_GAP
+    if time.time() - _RELAY_SENT.get(L.get("repo"), 0) < 1800:
+        return RELAY_GAP_REPLY
+    return RELAY_GAP
+
+
+def set_fast(repo, on):
+    """일촌 하나를 「자주 확인(1분)」으로 / 되돌리기."""
+    c = conf()
+    for L in c.get("links") or []:
+        if L.get("repo") == repo:
+            if on:
+                L["fast"] = True
+            else:
+                L.pop("fast", None)
+    save_conf(c)
+
+
+def sync(agents=None, on_character=None, on_background=None, force=False):
     """이어진 저장소마다: 당기기 → 내 편지함 읽기 → 내 명단 올리기 → 밀기. 한 곳이 실패해도 나머지는 돈다."""
     if not enabled():
         return
@@ -414,6 +440,11 @@ def sync(agents=None, on_character=None, on_background=None):
                 continue            # 일촌 기능을 끄면 일촌 저장소와는 주고받지 않는다
             repo = L["repo"]
             try:
+                # 확인 간격 (12-02): 가까운 이웃(깃허브)은 5분, 일촌(우편함 서버 — 횟수가 쌓이면 돈)은 하루 한 번.
+                # 내가 편지를 보낸 뒤 30분은 답장을 기다리며 2분. 「🏠 일촌」 창을 열면(force) 바로
+                if not force and time.time() - _RELAY_LAST.get(repo, 0) < relay_gap(L):
+                    continue
+                _RELAY_LAST[repo] = time.time()
                 if L.get("transport") == "relay":
                     import relay as rl          # 일촌 코드 우편함: 상자 → 폴더
                     rl.pull(L)
@@ -471,6 +502,8 @@ def sync(agents=None, on_character=None, on_background=None):
                 _push(repo)
             except Exception as e:
                 errs.append(f"{os.path.basename(repo)}: {e}"[:200])
+                # 서버가 바쁘다(무료 한도 몫)거나 끊겼으면 하루를 기다리지 않고 10분 뒤 다시
+                _RELAY_LAST[repo] = time.time() - relay_gap(L) + 600
         if new:
             _save_inbox(items)
         _jwrite(_p("neighbor-seen.json"), sorted(seen))
@@ -564,12 +597,14 @@ def send(to_vid, kind, text="", subject="", files=None, to_session="", from_sess
 def _commit_push(msg, repo=None):
     Lr = link_of_repo(repo) if repo else None
     if Lr and Lr.get("transport") == "relay":
+        _RELAY_SENT[repo] = time.time()      # 보낸 뒤 30분은 답장을 2분마다 확인
         try:
             import relay as rl
             rl.push(Lr)
             STATE["error"] = None
         except Exception as e:
             STATE["error"] = str(e)[:300]
+            _RELAY_LAST[repo] = time.time() - relay_gap(Lr) + 600    # 못 올린 것은 10분 뒤 동기화 때 다시
         return
     with LOCK:
         try:

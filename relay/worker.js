@@ -20,6 +20,46 @@ const DAY_NEW_CODES = 20000, DAY_NEW_CODES_PER_IP = 5;              // 새 코�
 const CODE_MAX_PAIRS = 30, DAY_NEW_PAIRS_PER_CODE = 10;              // 코드 하나가 만들 수 있는 상자 30개, 하루 10개
 const SEND_PER_DAY = 30, SEND_PER_TARGET_DAY = 3;                     // 코드 하나가 하루에 보내는 신청·답장 30통, 같은 곳에 3통
 const PAIR_IDLE_DAYS = 90;                                           // 90일 아무도 안 쓴 상자는 치운다
+// 무료 한도 절대 안 넘기 (12-02 사장님): R2 무료 = 한 달 A급(목록·쓰기) 100만, B급(읽기) 1000만.
+// 처음엔 클라우드플레어 횟수 제한(ratelimits)을 썼는데, 시험해 보니 실제로 하나도 막지 않았다(목록 25번·확인 180번 모두 통과).
+// → 서버 전체에 하나뿐인 계수기(Durable Object 「Budget」)가 정확히 센다. 1분 몫 + 이번 달 몫:
+//   A급 하루 2만2천·한 달 70만 / B급 하루 22만·한 달 700만 (무료의 70% — 나머지는 매일 청소·개설 전 사용분 몫)
+//   (1분 몫으로 하면 한 사람이 그림을 몰아 올릴 때 서버 전체가 멈춘다 → 하루 몫으로)
+// 몫을 넘으면 「busy」(503). 계수기가 대답을 못 해도 막는다(돈보다 늦게가 낫다).
+const DAY_A = 22_000, DAY_B = 220_000, MON_A = 700_000, MON_B = 7_000_000;
+async function budget(env, a, b, list) {
+  if (!a && !b) return true;
+  if (!env.BUDGET) return false;
+  try {
+    const r = await env.BUDGET.get(env.BUDGET.idFromName("all")).fetch("https://budget/", { method: "POST", body: JSON.stringify({ a, b, list: !!list }) });
+    return r.ok;
+  } catch (e) { return false; }
+}
+export class Budget {
+  constructor(state) { this.state = state; this.tot = null; this.cur = null; }
+  async fetch(req) {
+    const { a = 0, b = 0, list = false } = await req.json();
+    const iso = new Date().toISOString(), month = iso.slice(0, 7), day = iso.slice(0, 10), minute = Math.floor(Date.now() / 60000);
+    if (!this.tot) this.tot = (await this.state.storage.get("tot")) || { month, a: 0, b: 0 };
+    if (!this.cur) this.cur = (await this.state.storage.get("day")) || { day, a: 0, b: 0 };
+    if (this.tot.month !== month) this.tot = { month, a: 0, b: 0 };
+    if (this.cur.day !== day) this.cur = { day, a: 0, b: 0 };
+    if (this.cur.a + a > DAY_A || this.cur.b + b > DAY_B || this.tot.a + a > MON_A || this.tot.b + b > MON_B)
+      return new Response(JSON.stringify(this.tot), { status: 429 });
+    // 상자 목록 보기는 하루 몫의 60%까지만 — 1분마다 목록을 보는 옛 판(v1.1.5 이하)이 하루 몫을 다 먹어 새 판의 올리기·방명록까지 막지 못하게
+    if (list && (this.cur.list || 0) + 1 > DAY_A * 0.6) return new Response(JSON.stringify(this.tot), { status: 429 });
+    if (list) this.cur.list = (this.cur.list || 0) + 1;
+    this.cur.a += a; this.cur.b += b; this.tot.a += a; this.tot.b += b;
+    // 50번에 한 번·1분 바뀔 때 적는다(쓰기 횟수도 무료 한도가 있어서). 쉬었다 깨어나 잊는 몫은 최대 50번 — 70% 상한이라 넉넉하다
+    this.dirty = (this.dirty || 0) + 1;
+    if (this.dirty >= 50 || this.saved !== minute) {
+      this.dirty = 0; this.saved = minute;
+      await this.state.storage.put("tot", this.tot); await this.state.storage.put("day", this.cur);
+    }
+    return new Response(JSON.stringify(this.tot));
+  }
+}
+const busy = () => j({ error: "busy", retry: 300 }, 503);
 async function stat(env, k, add) {
   // 대충 세는 계수기(R2 한 칸). 동시에 쓰면 조금 틀려도 상한 구실은 한다
   const o = await getJ(env, `stats/${k}.json`) || { n: 0 };
@@ -55,6 +95,11 @@ export default {
     if (seg[0] !== "v1") return j({ ok: true, name: "agent-village relay" });
     try {
       if (await limited(env, req, (seg[1] || "") + ":" + m)) return j({ error: "too many" }, 429);
+      // 이 요청이 쓸 R2 횟수를 미리 떼어 둔다 (A급, B급)
+      const cost = seg[1] === "register" ? [3, 3] : seg[1] === "inbox" ? (m === "POST" ? [5, 8] : m === "GET" ? [1, 10] : [0, 2])
+        : seg[1] === "pair" ? (seg.length === 3 ? [3, 4] : seg[3] === "ver" ? [0, 1] : seg[3] === "list" ? [1, 1]
+          : m === "PUT" ? [3, 4] : m === "DELETE" ? [2, 3] : [0, 2]) : [0, 0];
+      if (!(await budget(env, cost[0], cost[1], seg[1] === "pair" && seg[3] === "list"))) return busy();
       if (seg[1] === "register" && m === "POST") {
         const b = await req.json();
         if (!CODE.test(b.code || "") || !/^[0-9a-f]{64}$/.test(b.keyhash || "")) return j({ error: "bad" }, 400);
@@ -139,6 +184,8 @@ export default {
           pm.last = Date.now();
           await env.BOX.put(`pairs/${p}.json`, JSON.stringify(pm));
         }
+        // 바뀐 게 있나만 본다 (B급 한 번 — 목록 보기는 A급이라 비싸다). 상자에 쓰거나 지울 때마다 ver 가 바뀐다
+        if (seg[3] === "ver" && m === "GET") return j({ ver: pm.ver || pm.at || 1 });
         if (seg[3] === "list" && m === "GET") {
           const out = []; let cur;
           do {
@@ -156,20 +203,34 @@ export default {
           if (m === "PUT") {
             const b = await req.arrayBuffer();
             if (b.byteLength > MAX_OBJ) return j({ error: "too big" }, 413);
-            let n = 0, bytes = 0, c2;
-            do {
-              const l = await env.BOX.list({ prefix: `pair/${p}/`, cursor: c2, limit: 1000 });
-              for (const o of l.objects) if (o.key !== key) { n++; bytes += o.size; }
-              c2 = l.truncated ? l.cursor : null;
-            } while (c2);
-            if (n >= PAIR_MAX_N || bytes + b.byteLength > PAIR_MAX_BYTES) return j({ error: "box full" }, 413);
-            if (await stat(env, "bytes", 0) + b.byteLength > TOTAL_MAX_BYTES) return j({ error: "relay full" }, 507);
+            // 상자 안 개수·크기는 상자 메모에 적어 두고 쓴다 (예전엔 올릴 때마다 목록을 다 봤다 — 비싼 쪽). 메모가 없던 옛 상자만 한 번 센다
+            if (pm.n === undefined) {
+              let n = 0, bytes = 0, c2;
+              do {
+                const l = await env.BOX.list({ prefix: `pair/${p}/`, cursor: c2, limit: 1000 });
+                for (const o of l.objects) { n++; bytes += o.size; }
+                c2 = l.truncated ? l.cursor : null;
+              } while (c2);
+              pm.n = n; pm.bytes = bytes;
+            }
             const prev = await env.BOX.head(key);
+            const n2 = pm.n + (prev ? 0 : 1), bytes2 = pm.bytes + b.byteLength - (prev ? prev.size : 0);
+            if (n2 > PAIR_MAX_N || bytes2 > PAIR_MAX_BYTES) return j({ error: "box full" }, 413);
+            if (await stat(env, "bytes", 0) + b.byteLength > TOTAL_MAX_BYTES) return j({ error: "relay full" }, 507);
             await stat(env, "bytes", b.byteLength - (prev ? prev.size : 0));
             const o = await env.BOX.put(key, b);
-            return j({ ok: true, etag: o.etag });
+            const prevVer = pm.ver || pm.at || 1;
+            pm.ver = Date.now(); pm.n = n2; pm.bytes = Math.max(0, bytes2);
+            await env.BOX.put(`pairs/${p}.json`, JSON.stringify(pm));
+            return j({ ok: true, etag: o.etag, ver: pm.ver, prevVer });
           }
-          if (m === "DELETE") { const prev = await env.BOX.head(key); await env.BOX.delete(key); if (prev) await stat(env, "bytes", -prev.size); return j({ ok: true }); }
+          if (m === "DELETE") {
+            const prev = await env.BOX.head(key); await env.BOX.delete(key); if (prev) await stat(env, "bytes", -prev.size);
+            const prevVer = pm.ver || pm.at || 1; pm.ver = Date.now();
+            if (prev && pm.n !== undefined) { pm.n = Math.max(0, pm.n - 1); pm.bytes = Math.max(0, (pm.bytes || 0) - prev.size); }
+            await env.BOX.put(`pairs/${p}.json`, JSON.stringify(pm));
+            return j({ ok: true, ver: pm.ver, prevVer });
+          }
         }
       }
       return j({ error: "not found" }, 404);

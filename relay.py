@@ -115,7 +115,16 @@ def open_(keys, blob, path="", writers=()):
 
 
 # ---------------------------------------------------------------- 서버와 말하기
+CALLS = {"since": 0, "n": 0, "list": 0}   # 우편함 서버에 몇 번 물었나 (12-02 비용 확인용)
+
+
 def _req(method, path, body=None, headers=None, raw=False, timeout=30):
+    import time as _t
+    if not CALLS["since"]:
+        CALLS["since"] = int(_t.time())
+    CALLS["n"] += 1
+    if path.endswith("/list") or "/inbox" in path:
+        CALLS["list"] += 1
     data = None
     # 클라우드플레어는 파이썬 기본 이름표(Python-urllib)를 봇으로 보고 403 으로 막는다 (11-27 실제 서버에서 실측)
     h = {"User-Agent": "AgentVillage/1.0", **(headers or {})}
@@ -386,7 +395,17 @@ def pull(L):
     with LOCK:
         k, st, root = _keys(L), _state(L), L["repo"]
         writers = tuple(x for x in (my_code(), L.get("peerCode")) if x)
+        # 먼저 「바뀐 게 있나」만 묻는다 (서버의 싼 읽기 한 번). 그대로면 목록을 안 본다 — 목록 보기는 비싼 쪽이라 (12-02 무료 한도)
+        ver = None
+        try:
+            ver = _req("GET", f"/v1/pair/{L['pair']}/ver", headers=_ph(L)).get("ver")
+        except RuntimeError:
+            ver = None          # 옛 서버: 늘 목록을 본다
+        if ver and st.get("ver") == ver:
+            return
         items = _req("GET", f"/v1/pair/{L['pair']}/list", headers=_ph(L)).get("items", [])
+        if ver:
+            st["ver"] = ver
         seen = set()
         n = total = 0
         for it in items:
@@ -427,8 +446,15 @@ def pull(L):
         _save_state(L, st)
 
 
+def _my_ver(st, r):
+    """내가 쓴 것으로 바뀐 ver 는 「이미 본 것」으로 친다 — 그 사이 상대가 쓴 게 없을 때만 (prevVer 가 내가 알던 것과 같을 때)"""
+    if isinstance(r, dict) and r.get("ver") and st.get("ver") == r.get("prevVer"):
+        st["ver"] = r["ver"]
+
+
 def push(L):
     """폴더에서 내가 바꾼 것을 잠가서 올리고, 지운 것은 상자에서도 지운다."""
+    failed = 0
     with LOCK:
         k, st, root = _keys(L), _state(L), L["repo"]
         now = set()
@@ -452,16 +478,21 @@ def push(L):
                     continue          # 너무 큰 건 안 올린다 (사진은 400픽셀이라 걸리지 않는다)
                 try:
                     r = _req("PUT", f"/v1/pair/{L['pair']}/o/{path}", blob, headers=_ph(L))
-                except RuntimeError:
+                except RuntimeError as e:
+                    failed += "(503)" in str(e) or "(429)" in str(e)    # 바빠서 막힌 것만 곧 다시 (상자 가득 같은 건 다음 날)
                     continue            # 하나가 막혀도(상자 가득 등) 나머지는 올린다. 다음 바퀴에 다시
                 st["local"][path] = h
                 st["remote"][path] = r.get("etag", "")
+                _my_ver(st, r)
         for path in list(st["local"]):
             if path not in now:
                 try:
-                    _req("DELETE", f"/v1/pair/{L['pair']}/o/{path}", headers=_ph(L))
+                    _my_ver(st, _req("DELETE", f"/v1/pair/{L['pair']}/o/{path}", headers=_ph(L)))
                 except RuntimeError:
                     pass
                 st["local"].pop(path, None)
                 st["remote"].pop(path, None)
         _save_state(L, st)
+    if failed:
+        # 서버가 바쁠 때(무료 한도 몫) 못 올린 게 있으면 알린다 → 이웃 동기화가 하루 대신 10분 뒤에 다시 한다
+        raise RuntimeError(f"우편함 서버가 바빠 {failed}개를 못 올렸어요 (곧 다시)")

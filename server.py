@@ -2537,6 +2537,8 @@ def ilchon_post(path, req):
         return ic.answer_distributor(bool(req.get("yes")), req.get("callThem"), req.get("calledByThem"), req.get("message"))
     if act == "intro":
         return ic.set_intro(req.get("text"))
+    if act == "fof":
+        return ic.set_fof(req.get("on"))
     if act == "share-ids":
         return ic.share_ids(req.get("on"))
     if act == "guestbook":
@@ -2579,7 +2581,7 @@ def ilchon_post(path, req):
     if act == "refresh":
         threading.Thread(target=lambda: (ic.feature_on() and rl.enabled() and ic.poll_code(),
                                          ic.feature_on() and ic.poll_incoming(), ic.feature_on() and ic.poll_outgoing(),
-                                         nb.sync(collect(), ar.install_character, lambda p, n: ar.bg_add(p, n, frm="이웃"))), daemon=True).start()
+                                         nb.sync(collect(), ar.install_character, lambda p, n: ar.bg_add(p, n, frm="이웃"), force=True)), daemon=True).start()
         return {"ok": True}
     raise ValueError("없는 주소")
 

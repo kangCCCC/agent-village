@@ -14,6 +14,15 @@ namespace_id = "1001"
   limit = 120
   period = 60
 
+# 무료 한도 지키기 (12-02): 서버 전체 R2 횟수를 정확히 세는 계수기 — worker.js 의 Budget
+[[durable_objects.bindings]]
+name = "BUDGET"
+class_name = "Budget"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Budget"]
+
 # 매일 새벽 한 번: 90일 안 쓴 상자·지난 편지·지난 계수기 치우기, 전체 용량 다시 세기
 [triggers]
 crons = ["17 18 * * *"]

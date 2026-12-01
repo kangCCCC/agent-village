@@ -2379,6 +2379,8 @@ async function openIlchon(vid,tab){
   document.getElementById('hud').classList.remove('open');
   icView={vid:vid||'me',tab:tab||'home',open:{},play:false};
   document.getElementById('ilchon').classList.add('open');
+  // 일촌 우편함은 평소 1시간마다만 확인한다(12-02) → 창을 열면 바로 한 번 확인 (2분에 한 번까지)
+  if(Date.now()-(window._icRef||0)>120000){window._icRef=Date.now();mbPost('/api/ilchon/refresh',{})}
   try{IC=await (await fetch('/api/ilchon')).json()}catch(e){}
   await loadHome();renderIlchon();
 }
@@ -2424,6 +2426,12 @@ function renderIlchon(){
     pane+=`<div class="mh-sec">최근 글</div>`+(posts.slice(0,4).map(p=>`<div class="mh-news" data-tabgo="${p.kind}">${p.kind==='photo'?'📷':'📔'} ${esc(p.title||String(p.text||'').slice(0,30)||'(제목 없음)')} <span class="when">${icDay(p.at,1)}</span></div>`).join('')||'<div class="mh-empty">아직 글이 없어요</div>');
     }
     pane+=`<div class="mh-sec">최근 방명록</div>`+((H.guestbook||[]).slice(0,3).map(gbRow).join('')||'<div class="mh-empty">아직 방명록이 없어요</div>');
+    // 🤝 이웃 소개 (12-02): 이 집의 일촌 중 「이웃 소개」에 동의한 마을 — 나도 신청할 수 있다
+    if(!mine&&(H.fof||[]).length){
+      const myCodes=new Set((IC&&IC.ilchons||[]).map(p=>p.peerCode).filter(Boolean)), myCode=IC&&IC.code;
+      pane+=`<div class="mh-sec">🤝 ${esc(H.owner||'')}님의 이웃 소개</div><div class="mh-note">이웃 소개에 동의한 마을만 보여요. 신청은 상대가 수락해야 맺어져요.</div>`+
+        H.fof.map(x=>`<div class="mh-card"><div class="tx"><b>${esc(x.name)}</b></div>${x.code===myCode?'<span class="mh-note">나예요 👋</span>':myCodes.has(x.code)?'<span class="mh-note">이미 일촌</span>':`<button class="mh-btn" data-wantilchon="${esc(x.code)}">💌 일촌 신청</button>`}</div>`).join('');
+    }
   }else if(T==='diary'){
     if(mine)pane+=`<div class="mh-form wide"><div style="display:flex;gap:6px"><select id="icDMood">${(H.moods||['😊']).map(m=>`<option>${m}</option>`).join('')}</select><input id="icDTitle" maxlength="80" placeholder="제목"></div>
       <textarea id="icDText" placeholder="오늘 우리 마을은…"></textarea><div style="display:flex;gap:8px;align-items:center"><label class="mh-note"><input type="checkbox" id="icDMe"> 나만 보기</label><span style="flex:1"></span><button class="mh-btn" data-ic="diary">📔 다이어리 쓰기</button></div></div>`;
@@ -2455,6 +2463,7 @@ function renderIlchon(){
     pane+=`<div class="mh-sec">마을 방 배경</div><select id="icRoom"><option value="">지금 마을 배경</option>${(H.rooms||[]).map(r=>`<option value="${esc(r.id)}" ${r.id===H.room?'selected':''}>${esc(r.name||r.id)}</option>`).join('')}</select> <button class="mh-btn" data-ic="room">정하기</button>`;
     pane+=`<div class="mh-sec">배경음악 (BGM)</div><div class="mh-note">${H.bgmId?`지금: 🎵 ${esc(H.bgm)} <button class="mh-btn gray" data-ic="bgm-clear">빼기</button>`:'아직 없어요'}</div><div class="mh-write"><input id="icBgmUrl" placeholder="유튜브 뮤직 노래 링크 (공유 → 링크 복사)"><input id="icBgmTitle" maxlength="60" placeholder="곡 이름 (예: 가수 - 노래)" style="max-width:200px"><button class="mh-btn" data-ic="bgm">🎵 걸기</button></div><div class="mh-note">음악 파일은 주고받지 않고 링크만 걸어요. 일촌이 내 홈에서 ▶를 누르면 유튜브로 재생돼요.</div>`;
     if(IC&&IC.featureOn)pane+=`<div class="mh-sec">일촌 맺기</div><div class="mh-note">켜져 있어요. <button class="mh-btn gray" id="icFeatOff">일촌 맺기 끄기</button></div>`;
+    pane+=`<div class="mh-sec">🤝 이웃 소개</div><label class="mh-note"><input type="checkbox" id="icFof" ${!IC||IC.fofOpen!==false?'checked':''}> 이웃 소개에 참여하기</label><div class="mh-note">켜면(기본) 내 일촌들이 내 홈에서 「이웃 소개에 동의한 다른 일촌」을 보고 서로 신청할 수 있고, 나도 내 일촌들의 소개 명단에 올라요. 끄면 둘 다 안 해요.</div>`;
     pane+=`<div class="mh-sec">내 일촌 목록 공개</div><label class="mh-note"><input type="checkbox" id="icShareIds" ${IC&&IC.shareIlchonIds?'checked':''}> 내 홈에 일촌들의 일촌 코드·깃허브 아이디도 보여 주기</label><div class="mh-note">끄면(기본) 일촌 이름만 보여요. 켜면 내 일촌의 일촌이 그 사람에게 신청할 수 있지만, 내 인맥이 다른 일촌들에게 드러나요.</div>`;
   }
   box.innerHTML=`<div class="mh skin-${esc(H.skin||'sky')}"><div class="mh-top"><b>🏠 ${esc(name)}</b><span>${mine?'내 마을 홈피':'일촌 마을 홈피'}</span>
@@ -2569,6 +2578,7 @@ function bindIlchon(){
   box.querySelectorAll('[data-accept]').forEach(b=>b.onclick=()=>{const i=box.querySelector(`[data-callfor="${b.dataset.accept}"]`);icAct('accept',{issue:iss(b.dataset.accept),callThem:i&&i.value},'일촌이 됐어요! 🎉 1~2분 뒤 홈이 보여요')});
   box.querySelectorAll('[data-reject]').forEach(b=>b.onclick=()=>icAct('reject',{issue:iss(b.dataset.reject)},'거절했어요'));
   box.querySelectorAll('[data-copycode]').forEach(b=>b.onclick=async()=>{try{await navigator.clipboard.writeText(b.dataset.copycode);toast('일촌 코드를 복사했어요')}catch(e){toast(b.dataset.copycode)}});
+  {const cb=box.querySelector('#icFof');if(cb)cb.onchange=()=>icAct('fof',{on:cb.checked},cb.checked?'🤝 이웃 소개에 참여해요':'이웃 소개를 껐어요')}
   {const cb=box.querySelector('#icShareIds');if(cb)cb.onchange=()=>icAct('share-ids',{on:cb.checked},cb.checked?'일촌 코드도 보여 줘요':'일촌 이름만 보여 줘요')}
   {const fo=box.querySelector('#icFeatOn');if(fo)fo.onclick=()=>askIlchonFeature(true)}
   {const ff=box.querySelector('#icFeatOff');if(ff)ff.onclick=async()=>{if(!confirm('일촌 맺기를 끌까요? 맺은 일촌과는 주고받기를 멈춰요(끊기는 아니에요). 다시 켜면 이어져요.'))return;
