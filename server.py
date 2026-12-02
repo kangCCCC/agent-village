@@ -2176,7 +2176,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return send_json(self, {"error": "할 일이 필요합니다"}, 400)
             eng = req.get("engine") if req.get("engine") in nv.ENGINES else "claude"
             if not nv.available(eng):
-                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
+                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다", "grok": "이 맥에 그록(grok 명령)이 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
             title = " ".join(str(req.get("title", "")).split())[:58] or text.split("\n")[0][:40]
             model = nv.MODELS.get(str(req.get("model") or "sonnet"), nv.MODELS["sonnet"])
             effort = req.get("effort") if req.get("effort") in nv.EFFORTS else "medium"
@@ -2198,7 +2198,7 @@ class Handler(SimpleHTTPRequestHandler):
             effort = req.get("effort") if req.get("effort") in nv.EFFORTS else "medium"
             eng = req.get("engine") if req.get("engine") in nv.ENGINES else "claude"
             if not nv.available(eng):
-                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
+                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다", "grok": "이 맥에 그록(grok 명령)이 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
             nid = nv.create(title, lead.get("cwd") or "", to, model, effort, text, lead_title, eng)
             set_parent(nid, to)
             if not lead.get("inside"):

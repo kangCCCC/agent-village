@@ -13,6 +13,7 @@
   claude   claude -p  (기록: ~/.claude/projects/…/<cli>.jsonl)
   codex    codex exec --json / codex exec resume <thread>   (챗GPT 요금제)
   gemini   agy -p --output-format stream-json / --conversation <id>   (안티그래비티, 구글 요금제)
+  grok     grok -p --output-format stream-json / -r <session_id>       (그록 빌드, xAI 요금제 로그인 — API 열쇠 아님)
 코덱스·제미나이는 기록 형식이 달라서, 마을이 실행 출력을 읽어 클로드 기록과 같은 모양으로
 data/native-chat/<id>.jsonl 에 적는다. 그래서 말풍선·채팅 목록은 엔진과 상관없이 같은 코드로 읽는다.
 """
@@ -23,8 +24,9 @@ HOME = os.path.expanduser("~")
 CLAUDE = plat.find_exe("claude")
 CODEX = plat.find_exe("codex")
 AGY = plat.find_exe("agy")
-ENGINES = ("claude", "codex", "gemini")
-ENGINE_NAMES = {"claude": "클로드", "codex": "코덱스", "gemini": "제미나이"}
+GROK = plat.find_exe("grok")
+ENGINES = ("claude", "codex", "gemini", "grok")
+ENGINE_NAMES = {"claude": "클로드", "codex": "코덱스", "gemini": "제미나이", "grok": "그록"}
 MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -107,17 +109,19 @@ def _ok(exe):
 def available(engine):
     """이 맥에 그 엔진 명령이 깔려 있는지.
     마을을 켠 뒤에 깔았거나 옮겼으면 처음 찾은 값이 낡았을 수 있어서, 없으면 그 자리에서 다시 찾는다."""
-    global CLAUDE, CODEX, AGY
-    names = {"claude": "claude", "codex": "codex", "gemini": "agy"}
+    global CLAUDE, CODEX, AGY, GROK
+    names = {"claude": "claude", "codex": "codex", "gemini": "agy", "grok": "grok"}
     if engine not in names:
         return False
-    exe = {"claude": CLAUDE, "codex": CODEX, "gemini": AGY}[engine]
+    exe = {"claude": CLAUDE, "codex": CODEX, "gemini": AGY, "grok": GROK}[engine]
     if not _ok(exe):
         exe = plat.find_exe(names[engine])
         if engine == "claude":
             CLAUDE = exe
         elif engine == "codex":
             CODEX = exe
+        elif engine == "grok":
+            GROK = exe
         else:
             AGY = exe
     return _ok(exe)
@@ -198,6 +202,39 @@ def _read_gemini(nid, stream, log):
                 _say(nid, "⚠️ 제미나이 오류: " + str(r.get("error") or r.get("status"))[:300])
 
 
+def _read_grok(nid, stream, log):
+    """그록 빌드 stream-json: 클로드와 비슷하다. 생각 조각(delta)은 기록에만 남기고 화면엔 안 올린다."""
+    for line in stream:
+        if '"subtype":"delta"' not in line:
+            log.write(line)
+            log.flush()
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        t = ev.get("type")
+        if t == "system" and ev.get("subtype") == "init" and ev.get("session_id"):
+            update(nid, thread=ev["session_id"])
+        elif t == "tool_call" and ev.get("subtype") == "started":
+            fn = (ev.get("tool_call") or {}).get("function") or {}
+            name = fn.get("name") or "도구"
+            if name == "run_terminal_command":
+                try:
+                    cmd = json.loads(fn.get("arguments") or "{}").get("command", "")
+                except ValueError:
+                    cmd = ""
+                _tool(nid, "Bash", {"command": str(cmd)[:300]})
+            else:
+                _tool(nid, name, {})
+        elif t == "assistant":
+            txt = "".join(c.get("text", "") for c in ((ev.get("message") or {}).get("content") or [])
+                          if isinstance(c, dict) and c.get("type") == "text").strip()
+            if txt:
+                _say(nid, txt)
+        elif t == "result" and ev.get("is_error"):
+            _say(nid, "⚠️ 그록 오류: " + str(ev.get("result") or ev.get("subtype") or "")[:300])
+
+
 def _noopt(t):
     """지시 글이 「-」 로 시작하면 명령 옵션으로 읽힐 수 있다 → 앞에 빈칸 하나 (11-26 3차 검수 14번)."""
     t = str(t or "")
@@ -224,6 +261,15 @@ def _args(nid, rec, text, lead_title_of):
         if rec.get("effort"):
             a += ["--effort", rec["effort"]]
         return a
+    if eng == "grok":
+        a = [GROK, "-p", _noopt(text), "--output-format", "stream-json",
+             # 머리 없는 실행은 승인을 못 물어서, 막히면 그 자리에서 끝나 버린다 → 코덱스처럼 칸막이 안에서 다 허락
+             # (칸막이: 일하는 폴더 밖 쓰기 막힘, 마을 연결은 됨 — 12-02 실측)
+             "--sandbox", "enabled", "--always-approve",
+             "--rules", _system_prompt(nid, rec, lead_title_of(rec.get("parent")))]
+        if rec.get("thread"):
+            a += ["-r", rec["thread"]]
+        return a                       # 노력도·모델은 그록 기본값 (무료 요금제에서 고를 수 있는 값이 정해져 있지 않다)
     a = [CLAUDE, "-p", _noopt(text),
          "--permission-mode", "auto",
          "--output-format", "stream-json", "--verbose",
@@ -259,7 +305,7 @@ def _run(nid, text, lead_title_of):
         _chat(nid, {"type": "user", "message": {"content": text}})
         p = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=log, stdin=subprocess.DEVNULL, env=env,
                              text=True, encoding="utf-8", errors="replace")
-        reader = _read_codex if eng == "codex" else _read_gemini
+        reader = {"codex": _read_codex, "grok": _read_grok}.get(eng, _read_gemini)
         threading.Thread(target=reader, args=(nid, p.stdout, log), daemon=True).start()
     with LOCK:
         RUNNING[nid] = p
