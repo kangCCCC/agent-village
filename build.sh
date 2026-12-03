@@ -38,6 +38,18 @@ codesign --force --deep -s - -r="designated => identifier \"$BID\"" "$APP" >/dev
 echo "만듦: $APP"
 
 if [ "${1:-}" = "--install" ]; then
+  # 12-02: 마을을 다시 켜면 마을이 직접 돌리는 주민(코덱스·제미나이·그록·claude -p)의 일이 끊긴다
+  # (코덱스 주민이 그림 일을 마무리하다 끊긴 적 있음) → 일하는 중이면 거부. 끊어도 되면 FORCE=1
+  if [ "${FORCE:-}" != "1" ]; then
+    BUSY=$(curl -s -m 3 http://127.0.0.1:8791/api/agents 2>/dev/null | python3 -c "
+import json,sys
+try: d=json.load(sys.stdin)
+except Exception: sys.exit()
+print(', '.join(a.get('title','') for a in d.get('agents',[]) if a.get('native') and a.get('working')))" 2>/dev/null || true)
+    if [ -n "$BUSY" ]; then
+      echo "마을 주민이 일하는 중이라 설치를 미룹니다: $BUSY  (끊어도 되면 FORCE=1)"; exit 3
+    fi
+  fi
   pkill -x AgentVillage 2>/dev/null || true
   pkill -f "Contents/Resources/server.py" 2>/dev/null || true
   sleep 1

@@ -828,6 +828,7 @@ function renderPanel(){
   }
   document.getElementById('pMeta').innerHTML=`<span class="pill" style="background:${pill[1]}">${pill[0]}</span>${a.inside?'':'<span class="pill" style="background:#8a7a9a">마을 밖</span>'}${a.native?'<span class="pill" style="background:#7b5fb8">마을이 직접 돌림</span>':''}${a.engine==='codex'?'<span class="pill" style="background:#333">코덱스</span>':a.engine==='gemini'?'<span class="pill" style="background:#4a6fd8">제미나이</span>':''}${a.engine&&a.engine!=='claude'?'':esc(MODEL_NAMES[modelKey(a.model)]||a.model)}${a.effort?' · 노력도 '+esc(EFFORT_NAMES[a.effort]||a.effort):''} · ${a.turns}턴 · ${ago(a.lastActivityAt)}${a.queued?` · 대기 지시 ${a.queued}개`:''}${a.tokens&&a.tokens.week?`<br>🪙 토큰 오늘 <b>${kn(a.tokens.today)}</b> (출력 ${kn(a.tokens.todayOut)}) · 7일 <b>${kn(a.tokens.week)}</b> (출력 ${kn(a.tokens.weekOut)}) · 💰 ${moneyLine(a,true)}`:''}`;
   document.getElementById('pInfo').innerHTML=
+    codexLimitRow(a)+
     (a.summary?`<div class="irow"><span class="ik">📋 요약</span><span class="iv">${esc(clean(a.summary))}</span></div>`:'')+
     (a.doing?`<div class="irow"><span class="ik">🔨 마지막 한 일</span><span class="iv">${esc(a.doing)}</span></div>`:'')+
     (a.needsAction?`<div class="irow warn"><span class="ik">❗ 사장님 할 일</span><span class="iv">${esc(a.needsAction)}</span></div>`:'')+
@@ -1010,6 +1011,18 @@ function ago(ms){if(!ms)return'';const m=Math.round((Date.now()-ms)/60000);retur
 // ---------- 지시 보내기 ----------
 const sent={};          // 세션 id → [{id,text,state,note,landed}]
 let mail={alive:false};
+// 코덱스 남은 사용량 (챗GPT 요금제). 코덱스가 마지막으로 일할 때 남긴 값이라 그 뒤 쓴 만큼은 아직 안 들어가 있다 (12-02)
+function codexLimitRow(a){
+  const L=a.codexLimit;if(!L||!L.primary)return '';
+  const win=w=>{if(!w||w.used==null)return '';const left=Math.max(0,100-w.used);
+    const span=w.minutes>=10080?'일주일':w.minutes>=1440?Math.round(w.minutes/1440)+'일':w.minutes>=60?Math.round(w.minutes/60)+'시간':w.minutes+'분';
+    let reset='';if(w.resetsAt){const d=new Date(w.resetsAt*1000);reset=` · <b>${'일월화수목금토'[d.getDay()]}요일</b> ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}에 새로 채워짐 (${d.getMonth()+1}/${d.getDate()})`}
+    const col=left<=10?'var(--alert)':left<=30?'#c98a00':'inherit';
+    return `<span style="color:${col}">${span} 몫 <b>${left}%</b> 남음</span>${reset}`};
+  const parts=[win(L.primary),win(L.secondary)].filter(Boolean).join(' / ');
+  return `<div class="irow"><span class="ik">⚫ 코덱스 남은 양</span><span class="iv">${parts}${L.plan?` · ${esc(L.plan)} 요금제`:''}${L.reached?' · <b style="color:var(--alert)">한도 닿음</b>':''}<br><small style="opacity:.6">코덱스가 마지막으로 일한 때(${esc(ago(Date.parse(L.at)))}) 기준</small></span></div>`;
+}
+
 async function sendOrder(now){
   const box=document.getElementById('oText'), to=openId;
   let text=box.value.trim();

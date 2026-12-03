@@ -750,6 +750,7 @@ def collect():
             "turns": len([m for m in info.get("recent", []) if m["who"] == "agent"]),
             "working": run, "queued": queued,
             "tokens": tk.summary_for([rec.get("cli")]) if eng == "claude" else None,
+            "codexLimit": codex_limits() if eng == "codex" else None,
         })
     boards = read_json_nb(BOARD_LINKS) or {}
     applinks = read_json_nb(APP_LINKS) or {}
@@ -1760,6 +1761,10 @@ class Handler(SimpleHTTPRequestHandler):
         if self.path.startswith("/api/receipt/"):
             oid = os.path.basename(self.path.split("?")[0])
             rc = read_json_nb(os.path.join(DATA, "receipts", oid + ".json"))
+            # 12-02: 「20초 안에 시작 표시가 없다(아직 집어 갈 수 있음)」은 실패가 아니다 — 말은 그 세션에 들어가 있고
+            # 조금 늦게 시작할 뿐이다(코딩봇 「진행해」 실측: 실패로 떴지만 10초 뒤 일을 시작함). 실패로 띄우면 다시 보내서 두 번 간다
+            if rc and not rc.get("ok") and re.search(r"no sign of starting|can still pick it", str(rc.get("error", ""))):
+                rc = dict(rc, ok=True, slow=True, detail="queued (slow start)")
             return send_json(self, rc if rc else {"pending": True})
         return super().do_GET()
 
@@ -2814,6 +2819,51 @@ def neighbor_guests():
                     "lastActivityAt": int((it.get("got") or time.time()) * 1000), "files": [], "turns": 0,
                     "doing": "편지 전하러 왔어요", "maybeApproval": False, "pendingTool": "", "link": "", "cwd": "", "tokens": {}})
     return out
+
+
+_CODEX_LIM = {"t": 0, "v": None}
+
+
+def codex_limits():
+    """코덱스(챗GPT 요금제) 남은 사용량. 코덱스가 일할 때마다 자기 기록(~/.codex/sessions/**.jsonl)의
+    token_count 줄에 rate_limits 를 남긴다 → 가장 최근 것을 읽는다. 1분 동안 기억. (12-02)"""
+    if time.time() - _CODEX_LIM["t"] < 60:
+        return _CODEX_LIM["v"]
+    best = None
+    try:
+        root = os.path.expanduser("~/.codex/sessions")
+        files = sorted(glob.glob(os.path.join(root, "*", "*", "*", "*.jsonl")), key=os.path.getmtime, reverse=True)[:8]
+        for f in files:
+            with open(f, "rb") as fh:
+                fh.seek(max(0, os.path.getsize(f) - 400_000))
+                tail = fh.read().decode("utf-8", "replace")
+            for line in reversed(tail.splitlines()):
+                if '"rate_limits"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                rl = ((d.get("payload") or {}).get("rate_limits")) or d.get("rate_limits")
+                if not isinstance(rl, dict) or not rl.get("primary"):
+                    continue
+                ts = d.get("timestamp") or ""
+                if not best or ts > best["ts"]:
+                    best = {"ts": ts, "rl": rl}
+                break
+    except Exception:
+        best = None
+    v = None
+    if best:
+        rl = best["rl"]
+        def win(w):
+            if not isinstance(w, dict):
+                return None
+            return {"used": w.get("used_percent"), "minutes": w.get("window_minutes"), "resetsAt": w.get("resets_at")}
+        v = {"primary": win(rl.get("primary")), "secondary": win(rl.get("secondary")), "plan": rl.get("plan_type"),
+             "reached": rl.get("rate_limit_reached_type"), "at": best["ts"]}
+    _CODEX_LIM.update(t=time.time(), v=v)
+    return v
 
 
 def codex_resident():

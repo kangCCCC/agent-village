@@ -52,9 +52,12 @@ export const register: Register = on => {
           let o: Order
           try { o = JSON.parse(line) } catch { continue }
           if (!o.id || done.has(o.id)) continue
+          // (12-03) 영수증이 이미 있으면 보낸 지시다. 「보낸 표시」를 1000개만 기억해서, 장부가 1000줄을 넘자
+          // 오래된 지시가 기억에서 밀려나 처음부터 끝없이 다시 배달됐다(하루 2천 건). 영수증 파일로 한 번 더 막는다
+          if (await $.fs.exists(`${DIR}/receipts/${o.id}.json`)) { done.add(o.id); changed = true; continue }
           done.add(o.id)
           changed = true
-          await $.store.set('done', [...done].slice(-1000))
+          await $.store.set('done', [...done].slice(-5000))
           let receipt: Record<string, unknown>
           try {
             if (o.kind === 'model' || o.kind === 'effort') {
