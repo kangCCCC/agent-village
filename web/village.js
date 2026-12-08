@@ -1435,7 +1435,7 @@ function askSpawn(lead){
   document.getElementById('hud').classList.remove('open');
   const dlg=document.getElementById('confirm');
   dlg.innerHTML=`<div class="cbox"><h3>${a?`👶 「${esc(short(a.title,20))}」의 부하 새로 만들기`:'➕ 새 주민 만들기'}</h3>
-    <div class="engs"><label><input type="radio" name="spEng" value="claude" checked>🟠 클로드</label><label><input type="radio" name="spEng" value="codex">⚫ 코덱스</label><label><input type="radio" name="spEng" value="gemini">🔷 제미나이</label><label><input type="radio" name="spEng" value="grok">✖️ 그록</label></div>
+    <div class="engs"><label><input type="radio" name="spEng" value="claude" checked>🟠 클로드</label><label><input type="radio" name="spEng" value="codex">⚫ 코덱스</label><label><input type="radio" name="spEng" value="gemini">🔷 제미나이</label><label><input type="radio" name="spEng" value="grok">✖️ 그록</label><label><input type="radio" name="spEng" value="aside">🧭 어사이드</label></div>
     <p style="font-size:12px;opacity:.7">${a?`새 세션이 상관과 같은 폴더(${esc(short(a.cwd,40))})에서 바로 일을 시작합니다. 끝나면 상관에게 보고합니다.`:'상관 없이 마을에 사는 주민입니다. 다른 주민과 서로 말을 주고받을 수 있습니다.'}</p>
     ${a?'':'<input id="spCwd" placeholder="일할 폴더 (비우면 홈 폴더, 예: ~/Documents/프로젝트)">'}
     <input id="spTitle" placeholder="이름 (비우면 할 일 첫 줄로)" maxlength="58">
@@ -1451,7 +1451,8 @@ function askSpawn(lead){
   const ENG_NOTE={claude:'마을이 직접 돌립니다. 클로드 앱 목록에는 안 나오고 마을에서 보고 지시합니다.',
     codex:'코덱스(챗GPT 요금제)로 돕니다. 클로드 사용량은 늘지 않습니다. 모델은 코덱스 기본값을 씁니다.',
     gemini:'제미나이(안티그래비티, 구글 요금제)로 돕니다. 클로드 사용량은 늘지 않습니다. 모델은 안티그래비티 기본값을 씁니다.',
-    grok:'그록(그록 빌드, xAI 요금제 로그인)으로 돕니다. 클로드 사용량은 늘지 않습니다. 무료 요금제는 쓸 수 있는 양이 적습니다. 모델·노력도는 그록 기본값을 씁니다.'};
+    grok:'그록(그록 빌드, xAI 요금제 로그인)으로 돕니다. 클로드 사용량은 늘지 않습니다. 무료 요금제는 쓸 수 있는 양이 적습니다. 모델·노력도는 그록 기본값을 씁니다.',
+    aside:'어사이드 브라우저 에이전트(어사이드 요금제)로 돕니다. 사장님 어사이드 브라우저로 웹을 직접 다닙니다. 다른 폴더를 건드리려 하면 승인을 물어서 그 일은 멈춥니다.'};
   dlg.querySelectorAll('input[name=spEng]').forEach(r=>r.onchange=()=>{
     dlg.querySelector('#spModelBox').style.display=engOf()==='claude'?'':'none';
     dlg.querySelector('#spNote').textContent=ENG_NOTE[engOf()];
@@ -1577,7 +1578,7 @@ function orgCard(a,depth){
   const open=orgExpanded.has(a.id);
   return `<div class="oc${st==='wait'?' w':''}" data-id="${a.id}" style="margin-left:${depth*14}px">
     <div class="oct">${sprite(a.id)?`<img class="portrait oimg" src="${sprite(a.id).portrait.src}">`:''}${kids.length?`<span class="tw" data-tw="${a.id}">${open?'▾':'▸'}</span>`:'<span class="tw"></span>'}
-      ${a.inside?'🏡':a.visiting?'🚶':'🌲'}${a.native?(a.engine==='codex'?'⚫':a.engine==='gemini'?'🔷':a.engine==='grok'?'✖️':'🧪'):''} <b>${esc(short(a.title,26))}</b>${kids.length?` <small>부하 ${kids.length}</small>`:''}
+      ${a.inside?'🏡':a.visiting?'🚶':'🌲'}${a.native?(a.engine==='codex'?'⚫':a.engine==='gemini'?'🔷':a.engine==='grok'?'✖️':a.engine==='aside'?'🧭':'🧪'):''} <b>${esc(short(a.title,26))}</b>${kids.length?` <small>부하 ${kids.length}</small>`:''}
       <span class="ocb">${orgHideMode?`<button data-hide="${a.id}" title="마을·목록에서 숨기기">🙈</button>`:''}<button data-chat="${a.id}" title="대화·지시">💬</button><button data-gear="${a.id}" title="설정">⚙</button></span></div>
     <div class="ocs">${pill[0]?`<span class="pill" style="background:${pill[1]}">${pill[0]}</span>`:''}${esc(short(st==='wait'?a.needsAction:(a.doing&&st==='work'?a.doing:a.summary),70))}</div>
     ${kids.length?`<div class="ofold" data-tw="${a.id}">${open?'▾ 부하 접기':`▸ 부하 ${kids.length}명 펼치기`}${(()=>{const w=kids.filter(k=>stateOf(k)==='wait').length;return w&&!open?` <span style="color:var(--alert)">· 확인 필요 ${w}</span>`:''})()}</div>`:''}

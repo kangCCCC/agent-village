@@ -2181,7 +2181,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return send_json(self, {"error": "할 일이 필요합니다"}, 400)
             eng = req.get("engine") if req.get("engine") in nv.ENGINES else "claude"
             if not nv.available(eng):
-                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다", "grok": "이 맥에 그록(grok 명령)이 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
+                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다", "grok": "이 맥에 그록(grok 명령)이 없습니다", "aside": "이 맥에 어사이드(aside 명령)가 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
             title = " ".join(str(req.get("title", "")).split())[:58] or text.split("\n")[0][:40]
             model = nv.MODELS.get(str(req.get("model") or "sonnet"), nv.MODELS["sonnet"])
             effort = req.get("effort") if req.get("effort") in nv.EFFORTS else "medium"
@@ -2203,7 +2203,7 @@ class Handler(SimpleHTTPRequestHandler):
             effort = req.get("effort") if req.get("effort") in nv.EFFORTS else "medium"
             eng = req.get("engine") if req.get("engine") in nv.ENGINES else "claude"
             if not nv.available(eng):
-                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다", "grok": "이 맥에 그록(grok 명령)이 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
+                return send_json(self, {"error": {"codex": "이 맥에 코덱스(codex 명령)가 없습니다", "gemini": "이 맥에 안티그래비티(agy 명령)가 없습니다", "grok": "이 맥에 그록(grok 명령)이 없습니다", "aside": "이 맥에 어사이드(aside 명령)가 없습니다"}.get(eng, "이 맥에 claude 명령이 없습니다")}, 400)
             nid = nv.create(title, lead.get("cwd") or "", to, model, effort, text, lead_title, eng)
             set_parent(nid, to)
             if not lead.get("inside"):
@@ -2362,6 +2362,56 @@ def post_worker():
         except Exception as e:      # 우편함 하나가 망가져도 서버는 계속
             print("post_worker:", e)
         time.sleep(2)
+
+
+# ---------- 우체부 모드 사본 맞추기 (12-09) ----------
+# 우체부(village-mail)는 원본이 아니라 각 클로드 세션의 ~/.claude/dev-mods/<세션 id>/village-mail 사본으로 돈다.
+# 원본만 고치면 사본은 옛것 그대로라, 12-03 에 고친 「옛 지시 무한 재배달」이 12-08 에 또 터졌다(564건).
+# → 앱이 켜질 때와 10분마다, 앱에 든 우체부(mod/village-mail)와 다른 사본을 새것으로 바꾼다.
+#   같은 마을(자료 폴더 경로 DIR 이 같은 것)의 사본만 건드린다. 바뀐 모드는 그 세션 턴이 끝날 때 다시 실린다.
+def _mod_dir_const(txt):
+    m = re.search(r"const DIR = '([^']*)'", txt or "")
+    return m.group(1) if m else None
+
+
+def sync_mail_mods():
+    src_dir = os.path.join(HERE, "mod", "village-mail")
+    src = os.path.join(src_dir, "hooks", "register.ts")
+    try:
+        new = open(src, encoding="utf-8").read()
+    except OSError:
+        return []
+    want = _mod_dir_const(new)
+    if not want or "__VILLAGE_DATA__" in want:
+        return []
+    done = []
+    for rt in glob.glob(os.path.join(os.path.expanduser("~"), ".claude", "dev-mods", "*", "village-mail", "hooks", "register.ts")):
+        try:
+            old = open(rt, encoding="utf-8").read()
+            if old == new or _mod_dir_const(old) != want:
+                continue
+            tmp = rt + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(new)
+            os.replace(tmp, rt)
+            hj = os.path.join(src_dir, "hooks", "hooks.json")
+            if os.path.exists(hj):
+                shutil.copyfile(hj, os.path.join(os.path.dirname(rt), "hooks.json"))
+            done.append(rt.split(os.sep + "dev-mods" + os.sep)[1].split(os.sep)[0])
+        except OSError as e:
+            print("우체부 사본 맞추기 실패:", rt, e, flush=True)
+    if done:
+        print("우체부 사본을 새것으로 바꿈:", ", ".join(done), flush=True)
+    return done
+
+
+def mail_mod_worker():
+    while True:
+        try:
+            sync_mail_mods()
+        except Exception as e:
+            print("mail_mod_worker:", e, flush=True)
+        time.sleep(600)
 
 
 # ---------- 🎬 촬영 모드 ----------
@@ -3039,6 +3089,8 @@ if __name__ == "__main__":
         faulthandler.register(signal.SIGUSR1, all_threads=True)   # 멈춘 곳 찾기: kill -USR1 <서버 pid> → 로그에 모든 스레드 위치
     threading.Thread(target=tk.worker, daemon=True).start()
     threading.Thread(target=watch_worker, daemon=True).start()
+    if os.environ.get("VILLAGE_DATA") and not os.environ.get("VILLAGE_TEST"):
+        threading.Thread(target=mail_mod_worker, daemon=True).start()
     if os.environ.get("VILLAGE_DATA"):
         die_with_parent()
         # 우편함 전달은 앱 서버 하나만 한다 (개발용 서버까지 돌면 편지가 두 번 간다)

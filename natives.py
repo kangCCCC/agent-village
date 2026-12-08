@@ -14,6 +14,8 @@
   codex    codex exec --json / codex exec resume <thread>   (챗GPT 요금제)
   gemini   agy -p --output-format stream-json / --conversation <id>   (안티그래비티, 구글 요금제)
   grok     grok -p --output-format stream-json / -r <session_id>       (그록 빌드, xAI 요금제 로그인 — API 열쇠 아님)
+  aside    aside exec "<지시>" / aside session resume <id> "<지시>"   (어사이드 브라우저 에이전트, 어사이드 요금제)
+           출력은 맨글(색 코드 포함), 세션 번호는 표준오류의 「created new session: <id>」 (12-08 실측)
 코덱스·제미나이는 기록 형식이 달라서, 마을이 실행 출력을 읽어 클로드 기록과 같은 모양으로
 data/native-chat/<id>.jsonl 에 적는다. 그래서 말풍선·채팅 목록은 엔진과 상관없이 같은 코드로 읽는다.
 """
@@ -25,8 +27,9 @@ CLAUDE = plat.find_exe("claude")
 CODEX = plat.find_exe("codex")
 AGY = plat.find_exe("agy")
 GROK = plat.find_exe("grok")
-ENGINES = ("claude", "codex", "gemini", "grok")
-ENGINE_NAMES = {"claude": "클로드", "codex": "코덱스", "gemini": "제미나이", "grok": "그록"}
+ASIDE = plat.find_exe("aside")
+ENGINES = ("claude", "codex", "gemini", "grok", "aside")
+ENGINE_NAMES = {"claude": "클로드", "codex": "코덱스", "gemini": "제미나이", "grok": "그록", "aside": "어사이드"}
 MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5", "haiku": "claude-haiku-5-5", "fable": "claude-fable-5-2"}
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
@@ -109,11 +112,11 @@ def _ok(exe):
 def available(engine):
     """이 맥에 그 엔진 명령이 깔려 있는지.
     마을을 켠 뒤에 깔았거나 옮겼으면 처음 찾은 값이 낡았을 수 있어서, 없으면 그 자리에서 다시 찾는다."""
-    global CLAUDE, CODEX, AGY, GROK
-    names = {"claude": "claude", "codex": "codex", "gemini": "agy", "grok": "grok"}
+    global CLAUDE, CODEX, AGY, GROK, ASIDE
+    names = {"claude": "claude", "codex": "codex", "gemini": "agy", "grok": "grok", "aside": "aside"}
     if engine not in names:
         return False
-    exe = {"claude": CLAUDE, "codex": CODEX, "gemini": AGY, "grok": GROK}[engine]
+    exe = {"claude": CLAUDE, "codex": CODEX, "gemini": AGY, "grok": GROK, "aside": ASIDE}[engine]
     if not _ok(exe):
         exe = plat.find_exe(names[engine])
         if engine == "claude":
@@ -122,6 +125,8 @@ def available(engine):
             CODEX = exe
         elif engine == "grok":
             GROK = exe
+        elif engine == "aside":
+            ASIDE = exe
         else:
             AGY = exe
     return _ok(exe)
@@ -235,6 +240,73 @@ def _read_grok(nid, stream, log):
             _say(nid, "⚠️ 그록 오류: " + str(ev.get("result") or ev.get("subtype") or "")[:300])
 
 
+def _read_aside(nid, stream, log, text=None):
+    """어사이드: 표준출력(답 글)과 표준오류(세션 번호 줄)를 합쳐 받는다.
+    도구 호출은 초록 이름 「\x1b[32m bash \x1b[0m(…) [call_…]」, 도구 결과는 흐린 「\x1b[2m > …\x1b[0m」 덩어리로 섞여 나온다
+    (12-08 실측) → 호출은 도구 표시로, 결과는 버리고, 나머지(답 글)만 끝에 한 번에 올린다."""
+    import re
+    ansi = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+    call_start = re.compile(r"^\x1b\[32m([\w.-]+)\x1b\[0m\(")
+    out, mode, call = [], "", ""
+    for line in stream:
+        log.write(line)
+        log.flush()
+        raw = line.rstrip("\n")
+        t = ansi.sub("", raw)
+        if mode == "call":
+            call += t
+            if "[call_" in t or t.rstrip().endswith(")"):
+                mode = ""
+                _aside_tool(nid, call)
+            continue
+        if mode == "result":
+            if "\x1b[0m" in raw:
+                mode = ""
+            continue
+        m = re.match(r"\s*created new session:\s*(\S+)", t)
+        if m:
+            update(nid, thread=m.group(1))
+            continue
+        if re.match(r"\s*continuing existing session:", t):
+            continue
+        if text is not None and re.match(r"\s*Error:\s*\S+\s+is deleted|\s*Error:.*(session).*not found", t, re.I):
+            # 어사이드 명령으로 만든 대화는 임시(ephemeral)라 얼마 뒤 어사이드가 지운다 (12-08 실측: 2시간 안에 지워짐)
+            # → 대화 번호를 비우고 같은 지시를 새 대화로 다시 보낸다 (마을 소개·역할은 새 대화 첫머리에 다시 붙는다)
+            update(nid, thread="")
+            with LOCK:
+                QUEUE.setdefault(nid, []).insert(0, text)
+            _say(nid, "(어사이드가 예전 대화를 지워서 새 대화로 이어 갑니다. 앞 대화 내용은 기억하지 못해요.)")
+            text = None
+            continue
+        mc = call_start.match(raw)
+        if mc:
+            call = t
+            if "[call_" in t or t.rstrip().endswith(")"):
+                _aside_tool(nid, call)
+            else:
+                mode = "call"
+            continue
+        if raw.startswith("\x1b[2m > "):
+            if "\x1b[0m" not in raw:
+                mode = "result"
+            continue
+        out.append(t)
+    txt = "\n".join(out).strip()
+    if txt:
+        _say(nid, txt)
+
+
+def _aside_tool(nid, call):
+    import re
+    name = call.split("(", 1)[0].strip() or "도구"
+    m = re.search(r"title:\s*'([^']*)'", call)
+    if name == "bash":
+        c = re.search(r"command:\s*[`'\"](.*)", call)
+        _tool(nid, "Bash", {"command": ((m.group(1) + " — ") if m else "") + (c.group(1)[:250] if c else "")})
+    else:
+        _tool(nid, name, {"description": m.group(1) if m else ""})
+
+
 def _noopt(t):
     """지시 글이 「-」 로 시작하면 명령 옵션으로 읽힐 수 있다 → 앞에 빈칸 하나 (11-26 3차 검수 14번)."""
     t = str(t or "")
@@ -270,6 +342,12 @@ def _args(nid, rec, text, lead_title_of):
         if rec.get("thread"):
             a += ["-r", rec["thread"]]
         return a                       # 노력도·모델은 그록 기본값 (무료 요금제에서 고를 수 있는 값이 정해져 있지 않다)
+    if eng == "aside":
+        msg = text if rec.get("thread") else _system_prompt(nid, rec, lead_title_of(rec.get("parent"))) + "\n\n---\n" + text
+        a = [ASIDE] + (["session", "resume", rec["thread"]] if rec.get("thread") else ["exec"])
+        if not rec.get("thread") and rec.get("effort") in ("low", "medium", "high", "xhigh", "max"):   # resume 은 노력도 옵션을 안 받는다
+            a += ["--effort", rec["effort"]]
+        return a + [_noopt(msg)]       # 권한은 기본(가드): 다른 폴더를 건드리려 하면 묻는다 → 마을에선 못 누르니 그 일은 멈춘다
     a = [CLAUDE, "-p", _noopt(text),
          "--permission-mode", "auto",
          "--output-format", "stream-json", "--verbose",
@@ -303,10 +381,12 @@ def _run(nid, text, lead_title_of):
         p = subprocess.Popen(args, cwd=cwd, stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env)
     else:
         _chat(nid, {"type": "user", "message": {"content": text}})
-        p = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=log, stdin=subprocess.DEVNULL, env=env,
-                             text=True, encoding="utf-8", errors="replace")
-        reader = {"codex": _read_codex, "grok": _read_grok}.get(eng, _read_gemini)
-        threading.Thread(target=reader, args=(nid, p.stdout, log), daemon=True).start()
+        p = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT if eng == "aside" else log,   # 어사이드는 세션 번호를 표준오류로 준다
+                             stdin=subprocess.DEVNULL, env=env, text=True, encoding="utf-8", errors="replace")
+        reader = {"codex": _read_codex, "grok": _read_grok, "aside": _read_aside}.get(eng, _read_gemini)
+        rargs = (nid, p.stdout, log, text) if eng == "aside" else (nid, p.stdout, log)
+        threading.Thread(target=reader, args=rargs, daemon=True).start()
     with LOCK:
         RUNNING[nid] = p
     if first:

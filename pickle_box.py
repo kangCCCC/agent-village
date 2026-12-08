@@ -36,7 +36,8 @@ def git(*args, timeout=60):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
-ALLOWED = ("to-claude/", "to-pickle/", "archive/", "village/")
+# attachments/ = 피클이 편지에 붙이는 사진·문서 (12-04: 왕뚜껑 첨부 사진에 자동 전달이 하루 넘게 멈췄다). 읽기만 하고 실행하지 않는다
+ALLOWED = ("to-claude/", "to-pickle/", "archive/", "village/", "attachments/")
 
 
 def pull():
@@ -46,7 +47,7 @@ def pull():
         _, new = git("rev-parse", "HEAD")
         changed = []
         if code == 0 and old and new and old != new:
-            _, names = git("diff", "--name-only", old, new)
+            _, names = git("-c", "core.quotepath=off", "diff", "--name-only", old, new)   # 12-05: 한글 이름이 "…" 따옴표로 감싸져 편지 폴더 밖으로 오판 → 전달이 조용히 멈췄다
             changed = [n for n in names.splitlines() if n and not n.startswith(ALLOWED)]
     STATE["lastPull"] = time.time()
     STATE["pullError"] = None if code == 0 else out[-300:]

@@ -12,6 +12,7 @@ swiftc -O -o "$APP/Contents/MacOS/AgentVillage" app/main.swift app/recorder.swif
   -framework ScreenCaptureKit -framework AVFoundation -framework CoreMedia
 cp server.py plat.py pickle_box.py natives.py tokens.py artist.py cs_box.py neighbor.py ilchon.py relay.py "$APP/Contents/Resources/"
 cp -R web "$APP/Contents/Resources/web"
+mkdir -p "$APP/Contents/Resources/mod" && cp -R mod/village-mail "$APP/Contents/Resources/mod/"   # 우체부 사본을 앱이 새것으로 맞춘다 (12-09)
 [ -f app/AppIcon.icns ] && cp app/AppIcon.icns "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<EOF
